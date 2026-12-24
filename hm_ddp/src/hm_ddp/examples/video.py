@@ -8,9 +8,9 @@ import numpy as np
 
 
 def save_video(model, xs, filename, lookat, distance, azimuth=90, elevation=-15,
-               decorate=None, goal=None, update=None, fps=50, hold=1.0, size=(720, 960)):
+               decorate=None, goal=None, aside=(0, 0, 0), fps=50, hold=1.0, size=(720, 960)):
     """``decorate(scene, step)`` may add geoms, and ``goal`` is a state to show as a
-    translucent green robot. ``update(model, renderer, step)`` may change meshes. The last frame is held for ``hold`` seconds."""
+    translucent green robot, or a trajectory of them. ``aside`` moves that robot. The last frame is held for ``hold`` seconds."""
     Path(filename).parent.mkdir(parents=True, exist_ok=True)
     height, width = size
     model.vis.global_.offheight, model.vis.global_.offwidth = height, width
@@ -22,8 +22,7 @@ def save_video(model, xs, filename, lookat, distance, azimuth=90, elevation=-15,
     frames = np.r_[frames, np.full(int(hold * fps), len(xs) - 1)]
     data, ghost = mujoco.MjData(model), mujoco.MjData(model)
     if goal is not None:
-        ghost.qpos[:] = goal[: model.nq]
-        mujoco.mj_forward(model, ghost)
+        goal = np.atleast_2d(goal)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{width}x{height}", "-r", str(fps), "-i", "-", "-c:v", "libx264",
            "-pix_fmt", "yuv420p", "-crf", "18", "-movflags", "+faststart", str(filename)]
@@ -32,10 +31,11 @@ def save_video(model, xs, filename, lookat, distance, azimuth=90, elevation=-15,
             for t in frames:
                 data.qpos[:] = xs[t, : model.nq]
                 mujoco.mj_forward(model, data)
-                if update:
-                    update(model, r, t)
                 r.update_scene(data, camera=cam)
                 if goal is not None:
+                    ghost.qpos[:] = goal[min(t, len(goal) - 1), : model.nq]
+                    ghost.qpos[:3] += aside  # zero unless the first joint is a free joint
+                    mujoco.mj_forward(model, ghost)
                     add_ghost(r.scene, model, ghost)
                 if decorate:
                     decorate(r.scene, t)

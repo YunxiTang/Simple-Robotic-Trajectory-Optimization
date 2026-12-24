@@ -3,9 +3,8 @@ import numpy as np
 import pytest
 
 from hm_ddp import HMDDP, MujocoCPU, Options
-from hm_ddp.examples.human import Human
 from hm_ddp.examples.humanoid import FEET, g1
-from hm_ddp.examples.retarget import CLIPS, DATA, GRIP, Bvh, errors, perform, plan, retarget_problem
+from hm_ddp.examples.retarget import CLIPS, GRIP, errors, perform, plan, retarget_problem
 from hm_ddp.examples.uncertainty import different_robot
 
 
@@ -40,15 +39,3 @@ def test_squat(model):
     robot = g1(soft=False, timestep=0.002)
     done, _, _, up = perform(p, MujocoCPU(m, central=False), motion, robot, latency=0.0)
     assert up and errors(m, done, xs)[0] < 3
-
-
-def test_human_body_follows_the_recording():
-    bvh = Bvh(DATA)
-    pos, rot = bvh.clip(*CLIPS["squat"], 0.01)
-    human = Human(pos, rot, bvh.offset)
-    deepest = int(np.argmin(pos["Hips"][:, 2]))
-    stand, squat = human.at(0), human.at(deepest)
-    assert 1.5 < np.ptp(stand[:, 2]) < 1.8 and np.ptp(squat[:, 2]) < 1.2
-    for v in (stand, squat):
-        assert abs(v[:, 2].min()) < 0.04  # on the floor
-    g1(extra=human.add_to)  # compiles

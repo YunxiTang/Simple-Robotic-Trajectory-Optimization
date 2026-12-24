@@ -38,13 +38,12 @@ def limb_of(body):
     return 2 + side if any(k in body for k in ("elbow", "wrist")) else None
 
 
-def g1(soft=True, timestep=0.01, extra=None):
+def g1(soft=True, timestep=0.01):
     """G1 with torque motors on a floor.
 
     ``soft`` is the planning model: the contact force builds up over 3 mm, damping
     replaces the dry friction of the joints, and only the feet have contacts. In the
     other model, the simulated robot, the legs and forearms can also hit each other.
-    ``extra(spec)`` may add things before the model is compiled.
     """
     spec = mujoco.MjSpec.from_file(str(G1))
     spec.option.timestep = timestep
@@ -76,8 +75,6 @@ def g1(soft=True, timestep=0.01, extra=None):
     spec.worldbody.add_light(pos=[0, -2, 4], dir=[0, 0.4, -1], diffuse=[0.5] * 3)
     spec.add_texture(type=mujoco.mjtTexture.mjTEXTURE_SKYBOX, width=64, height=384,
                      builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT, rgb1=[.95, .97, 1], rgb2=[.6, .72, .85])
-    if extra:
-        extra(spec)
     return spec.compile()
 
 

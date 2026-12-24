@@ -17,7 +17,6 @@ import mujoco
 import numpy as np
 
 from hm_ddp import HMDDP, MPC, MujocoCPU, Options, Problem
-from hm_ddp.examples.human import Human
 from hm_ddp.examples.humanoid import FEET, SOLE, Kinematics, g1, limb_limits
 from hm_ddp.examples.mpc_trot import simulate
 from hm_ddp.examples.systems import bounds
@@ -79,7 +78,6 @@ class Bvh:
         P = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]])  # from y up to z up
         self.pos = np.stack(pos, 1) @ P.T * scale
         self.rot = P @ np.stack(rot, 1) @ P.T
-        self.offset = dict(zip(self.names, np.array(offset, float) @ P.T))  # from the parent, at rest
 
     def clip(self, start, end, dt, speed=1.0, ease=0.5):
         """Positions and rotations as {joint: (N+1, ...)} every ``dt`` seconds, slightly smoothed.
@@ -270,20 +268,18 @@ def perform(p, dyn, motion, robot, pushes=(), latency="measured", after=60):
                     limit=robot.actuator_forcerange[:, 1], fallen=0.2, latency=latency)
 
 
-def save_with_person(xs, filename, clip, recording=DATA, pushes=()):
-    """Video of the robot next to the recorded person, who is scaled to its size."""
-    bvh = Bvh(recording)
-    human = Human(*bvh.clip(*CLIPS.get(clip, clip), 0.01), bvh.offset, scale=0.77, shift=(0, 1.25, 0))
-    save_video(g1(extra=human.add_to), xs, filename, (0, 0.6, 0.62), 3.2, 180, -8,
-               decorate=push_arrows(xs, pushes, 0.3), update=human.update)
-
-
 def errors(m, xs, target):
     """RMS and largest joint error [deg] and largest pelvis distance [m] to a motion."""
     n = min(len(xs), len(target))
     e = StateSpace(m).diff(xs[:n], target[:n])
     joints = np.degrees(e[:, 6 : m.nv])
     return np.sqrt((joints**2).mean()), np.abs(joints).max(), np.linalg.norm(e[:, :3], axis=1).max()
+
+
+def save(m, xs, target, filename, pushes=(), aside=(0, 1.1, 0)):
+    """Video of the robot, with a translucent green one that shows the fitted poses."""
+    save_video(m, xs, filename, (0, aside[1] / 2, 0.62), 3.2, 180, -8, decorate=push_arrows(xs, pushes, 0.3),
+               goal=target, aside=aside)
 
 
 def main():
@@ -313,7 +309,7 @@ def main():
     print(f"{'done' if up else 'FELL'}: joints off by {rms:.1f} deg (RMS), {worst:.0f} at most, pelvis by "
           f"{100 * pelvis:.1f} cm at most, planning {1e3 * np.median(times):.0f} ms for every 20 ms")
     if args.video:
-        save_with_person(x, args.video, clip, args.bvh or DATA, pushes)
+        save(m, x, xs, args.video, pushes)
 
 
 if __name__ == "__main__":
