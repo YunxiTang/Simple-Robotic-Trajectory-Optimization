@@ -20,7 +20,7 @@ Green is the goal, red arrows are pushes. See the [hm_ddp README](hm_ddp/README.
 | Folder | Contents |
 | --- | --- |
 | `hm_ddp/` | Unified constrained multiple-shooting DDP on MuJoCo ([README](hm_ddp/README.md)) |
-| `third_party/sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation |
+| `sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation |
 
 The MATLAB solvers that `hm_ddp/` replaces (`ddp/`: basic, augmented Lagrangian and
 relaxed barrier DDP), the course material (`numerical_optimal_control/`), `tools/` and
