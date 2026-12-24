@@ -8,7 +8,8 @@ from scipy.io import loadmat
 from hm_ddp import HMDDP, MujocoCPU, Options
 from hm_ddp.examples.planar_quadrotor import initial_guess, make_model, make_problem, path
 
-MATLAB = Path(__file__).parents[2] / "ddp/al_barrier/Planar_Quadrotor/Opt_Solution"
+# solution of the former MATLAB solver, ddp/al_barrier/Planar_Quadrotor in the git history
+MATLAB = Path(__file__).parent / "data/matlab_planar_quadrotor"
 
 
 @pytest.fixture(scope="module")

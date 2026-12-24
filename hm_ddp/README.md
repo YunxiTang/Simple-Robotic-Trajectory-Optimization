@@ -1,8 +1,8 @@
 # hm-ddp
 
-Constrained multiple-shooting DDP on MuJoCo dynamics: a Python rewrite of the
-solvers in `../ddp`. The AL and relaxed-barrier stages are replaced by one penalty
-and one outer loop.
+Constrained multiple-shooting DDP on MuJoCo dynamics: a Python rewrite of the MATLAB
+solvers that used to be in `ddp/` (see the git history). Their augmented Lagrangian (AL)
+and relaxed-barrier stages are replaced by one penalty and one outer loop.
 
 | | | |
 | :-: | :-: | :-: |

@@ -1,7 +1,7 @@
 """Planar quadrotor among circular obstacles.
 
-Same problem as ddp/al_barrier/Planar_Quadrotor, except that the terminal pose is
-a hard equality.
+Same problem as in the former MATLAB solvers (ddp/al_barrier/Planar_Quadrotor in the git
+history), except that the terminal pose is a hard equality.
 """
 
 import argparse

@@ -1,8 +1,8 @@
 # Simple Robotic Trajectory Optimization
 
-Trajectory optimization and optimal control for simple robotic systems, mostly in
-MATLAB with some Python: differential dynamic programming (DDP/SLQ) and its multiple-shooting and
-constrained variants.
+Trajectory optimization and optimal control for robotic systems. The main part is
+`hm_ddp/`, a constrained multiple-shooting DDP solver in Python on MuJoCo, with model
+predictive control for walking robots. Some MATLAB course material and tools are included.
 
 ## Python examples (`hm_ddp/`)
 
@@ -19,42 +19,21 @@ Green is the goal, red arrows are pushes. See the [hm_ddp README](hm_ddp/README.
 
 | Folder | Contents |
 | --- | --- |
-| `ddp/basic/` | Classical single-shooting DDP/SLQ and multiple-shooting DDP (MS-DDP) |
-| `ddp/augmented_lagrangian/` | Constrained DDP using the augmented Lagrangian method (AL) |
-| `ddp/relaxed_barrier/` | Constrained MS-DDP using a relaxed log barrier |
-| `ddp/al_barrier/` | Relaxed-barrier polishing, warm-started from the AL solution |
-| `hm_ddp/` | Python rewrite: unified constrained multiple-shooting DDP on MuJoCo ([README](hm_ddp/README.md)) |
-| `numerical_optimal_control/` | Course material: DDP and SLQ-MPC for cart-pole and pendubot |
+| `hm_ddp/` | Unified constrained multiple-shooting DDP on MuJoCo ([README](hm_ddp/README.md)) |
+| `numerical_optimal_control/` | Course material: SLQ-MPC for the pendubot |
 | `tools/` | Standalone scripts: box QP demo, barrier plot, finite-difference check |
-| `docs/` | Reference figure for the relaxed barrier function |
 | `third_party/OptimTraj/` | [OptimTraj](https://github.com/MatthewPeterKelly/OptimTraj) by Matthew P. Kelly (MIT) |
 | `third_party/sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation |
 
-### DDP examples by system
+The MATLAB solvers that `hm_ddp/` replaces (`ddp/`: basic, augmented Lagrangian and
+relaxed barrier DDP) were removed. They are still in the git history:
+`git checkout 28c68c4 -- ddp`.
 
-| System | `basic` | `augmented_lagrangian` | `relaxed_barrier` | `al_barrier` |
-| --- | :-: | :-: | :-: | :-: |
-| 2D car | x | x (also `2D_Car_single_shooting`) | x | x |
-| Cart-pole | | x | | x |
-| Planar quadrotor | x | x | x | x |
-| Falling cat | x | | x | |
-| Bipedal robot | | | x | |
-| Pendulum, Acrobot, RR robot | x | | | |
+## Running the MATLAB example
 
-## Running an example
-
-Each example folder is self-contained. Make it MATLAB's **current folder**, then run
-one of its `MAIN*.m` scripts:
+Make its folder MATLAB's **current folder**, then run the script:
 
 ```matlab
-cd ddp/basic/2D_Car
-MAIN_MultiShoot
+cd numerical_optimal_control/MPC_SLQ/Pendubot
+MAIN_TEST
 ```
-
-- Do not add the whole repository to the path (`genpath`). Examples define different
-  classes and functions with the same names (`cst_mdl`, `msddp_solver`, `boxQP`, ...),
-  which would shadow each other.
-- `Setup_Functions*.m` regenerates the symbolic cost functions in `@cst_mdl/`
-  (requires the Symbolic Math Toolbox).
-- `ddp/al_barrier/*` loads `x_al.mat` and `u_al.mat` from the matching
-  `ddp/augmented_lagrangian/*` folder. Run that example first to refresh them.
