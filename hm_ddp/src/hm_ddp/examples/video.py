@@ -8,9 +8,9 @@ import numpy as np
 
 
 def save_video(model, xs, filename, lookat, distance, azimuth=90, elevation=-15,
-               decorate=None, goal=None, fps=50, hold=1.0, size=(720, 960)):
+               decorate=None, goal=None, update=None, fps=50, hold=1.0, size=(720, 960)):
     """``decorate(scene, step)`` may add geoms, and ``goal`` is a state to show as a
-    translucent green robot. The last frame is held for ``hold`` seconds."""
+    translucent green robot. ``update(model, renderer, step)`` may change meshes. The last frame is held for ``hold`` seconds."""
     Path(filename).parent.mkdir(parents=True, exist_ok=True)
     height, width = size
     model.vis.global_.offheight, model.vis.global_.offwidth = height, width
@@ -32,6 +32,8 @@ def save_video(model, xs, filename, lookat, distance, azimuth=90, elevation=-15,
             for t in frames:
                 data.qpos[:] = xs[t, : model.nq]
                 mujoco.mj_forward(model, data)
+                if update:
+                    update(model, r, t)
                 r.update_scene(data, camera=cam)
                 if goal is not None:
                     add_ghost(r.scene, model, ghost)

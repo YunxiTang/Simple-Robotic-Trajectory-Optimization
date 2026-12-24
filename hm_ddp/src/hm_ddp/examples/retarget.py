@@ -17,11 +17,12 @@ import mujoco
 import numpy as np
 
 from hm_ddp import HMDDP, MPC, MujocoCPU, Options, Problem
+from hm_ddp.examples.human import Human
 from hm_ddp.examples.humanoid import FEET, SOLE, Kinematics, g1, limb_limits
 from hm_ddp.examples.mpc_trot import simulate
 from hm_ddp.examples.systems import bounds
 from hm_ddp.examples.uncertainty import different_robot
-from hm_ddp.examples.video import add_geom, push_arrows, save_video
+from hm_ddp.examples.video import push_arrows, save_video
 from hm_ddp.statespace import StateSpace, quat_log
 
 DATA = Path(__file__).parent / "assets" / "cmu_mocap" / "13_29.bvh"
@@ -78,6 +79,7 @@ class Bvh:
         P = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]])  # from y up to z up
         self.pos = np.stack(pos, 1) @ P.T * scale
         self.rot = P @ np.stack(rot, 1) @ P.T
+        self.offset = dict(zip(self.names, np.array(offset, float) @ P.T))  # from the parent, at rest
 
     def clip(self, start, end, dt, speed=1.0, ease=0.5):
         """Positions and rotations as {joint: (N+1, ...)} every ``dt`` seconds, slightly smoothed.
@@ -268,22 +270,12 @@ def perform(p, dyn, motion, robot, pushes=(), latency="measured", after=60):
                     limit=robot.actuator_forcerange[:, 1], fallen=0.2, latency=latency)
 
 
-BONES = [("Hips", "Neck"), ("Neck", "Head"), ("LeftArm", "RightArm"), ("LeftUpLeg", "RightUpLeg")] + [
-    (f"{S}{a}", f"{S}{b}") for _, S in SIDES for a, b in (
-        ("Arm", "ForeArm"), ("ForeArm", "Hand"), ("UpLeg", "Leg"), ("Leg", "Foot"), ("Foot", "ToeBase"))]
-
-
-def draw_person(pos, aside=1.25, scale=0.75):
-    """A ``decorate`` function that draws the recorded person next to the robot."""
-    middle = (np.median(pos["LeftFoot"], 0) + np.median(pos["RightFoot"], 0)) / 2 * [1, 1, 0]
-
-    def decorate(scene, t):
-        at = {n: (p[min(t, len(p) - 1)] - middle) * scale + [0, aside, 0] for n, p in pos.items()}
-        for a, b in BONES:
-            add_geom(scene, mujoco.mjtGeom.mjGEOM_CAPSULE, [0] * 3, [0] * 3, rgba=(0.95, 0.55, 0.15, 1))
-            mujoco.mjv_connector(scene.geoms[scene.ngeom - 1], mujoco.mjtGeom.mjGEOM_CAPSULE, 0.025, at[a], at[b])
-
-    return decorate
+def save_with_person(xs, filename, clip, recording=DATA, pushes=()):
+    """Video of the robot next to the recorded person, who is scaled to its size."""
+    bvh = Bvh(recording)
+    human = Human(*bvh.clip(*CLIPS.get(clip, clip), 0.01), bvh.offset, scale=0.77, shift=(0, 1.25, 0))
+    save_video(g1(extra=human.add_to), xs, filename, (0, 0.6, 0.62), 3.2, 180, -8,
+               decorate=push_arrows(xs, pushes, 0.3), update=human.update)
 
 
 def errors(m, xs, target):
@@ -321,14 +313,7 @@ def main():
     print(f"{'done' if up else 'FELL'}: joints off by {rms:.1f} deg (RMS), {worst:.0f} at most, pelvis by "
           f"{100 * pelvis:.1f} cm at most, planning {1e3 * np.median(times):.0f} ms for every 20 ms")
     if args.video:
-        recorded, _ = Bvh(args.bvh or DATA).clip(*CLIPS.get(clip, clip), m.opt.timestep)
-        person, arrows = draw_person(recorded), push_arrows(x, pushes, 0.3)
-
-        def decorate(scene, t):
-            person(scene, t)
-            arrows(scene, t)
-
-        save_video(m, x, args.video, (0, 0.6, 0.62), 3.2, 180, -8, decorate=decorate)
+        save_with_person(x, args.video, clip, args.bvh or DATA, pushes)
 
 
 if __name__ == "__main__":

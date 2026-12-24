@@ -12,7 +12,7 @@ and relaxed-barrier stages are replaced by one penalty and one outer loop.
 | <img src="docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s | <img src="docs/gifs/mobile_manipulator.gif" width="270" alt="TidyBot carries a cup to a table"><br>TidyBot carries a cup to a table | <img src="docs/gifs/g1_squat.gif" width="270" alt="G1 repeats a recorded squat"><br>G1 repeats a recorded squat |
 | <img src="docs/gifs/g1_reach_down.gif" width="270" alt="G1 repeats a recorded reach to the foot"><br>G1 repeats a recorded reach to the foot | <img src="docs/gifs/g1_twist.gif" width="270" alt="G1 repeats recorded trunk twists"><br>G1 repeats recorded trunk twists |  |
 
-Green is the goal, red arrows are pushes, and orange is the recorded person. The full videos are in `videos/`.
+Green is the goal, red arrows are pushes, and the person shows the recorded motion. The full videos are in `videos/`.
 
 ## Setup and run
 
@@ -242,6 +242,9 @@ database (`examples/assets/cmu_mocap`, free to use). The code is in `examples/re
 The robot stayed up in all 12 runs: each clip without a push, and with one push of 10 or 20 N s
 sideways or 10 N s forward. The planning times are for three clips planned at once.
 
+- The person in the videos is MakeHuman's open body mesh (`examples/assets/human`, CC0), bent by
+  the recorded skeleton like the SMPL body model. It is only for display: the fit uses the
+  recorded joints. SMPL itself is not included because its files need registration and have their own license.
 - Both feet must stay on the floor. Steps, jumps and walking recordings are not supported.
 - The fit matches directions, not places, so hands do not reach the same points as the person's:
   in `reach_down`, G1's hand stops 16 cm above the floor.
