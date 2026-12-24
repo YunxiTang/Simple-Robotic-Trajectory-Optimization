@@ -199,8 +199,8 @@ class Stepper:
         x = min(self.g.length * (k + 1), self.travel)
         path = np.r_[self.home[s.foot, 0] + x, self.home[s.foot, 1]]
         d = path - other
-        d[0] = np.clip(d[0], -0.15, 1.4 * self.g.length)
-        d[1] = side * np.clip(side * d[1], 0.8 * self.width, 1.6 * self.width)
+        d[0] = np.clip(d[0], -0.15, min(1.4 * self.g.length, self.g.ahead[1]))
+        d[1] = side * np.clip(side * d[1], 0.8 * self.width, min(1.6 * self.width, self.g.aside[1]))
         return other + d
 
     def rollout(self, k, feet):

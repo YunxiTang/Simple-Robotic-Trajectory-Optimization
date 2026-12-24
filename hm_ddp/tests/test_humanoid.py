@@ -73,7 +73,7 @@ def test_adapted_footholds_recover_from_a_push_that_fells_the_fixed_ones(setup):
     model, p, _, _ = setup
     robot = humanoid.g1(soft=False, timestep=0.002)
     pushes = [(120, 40 * np.r_[np.cos(5.11), np.sin(5.11), 0])]
-    assert not humanoid.walk(humanoid.controller(model, p), p, robot, pushes)[3]
+    assert not humanoid.walk(humanoid.controller(model, p, grip=1), p, robot, pushes)[3]
     c = humanoid.controller(model, p, steps=4)
     xs, _, _, up = humanoid.walk(c, p, robot, pushes, extra_steps=700)
     assert up and c.finished(len(xs))

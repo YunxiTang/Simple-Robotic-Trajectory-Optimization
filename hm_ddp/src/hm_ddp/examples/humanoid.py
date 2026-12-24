@@ -20,6 +20,7 @@ from hm_ddp.examples.limbs import LimbDistances
 from hm_ddp.examples.mpc_trot import simulate
 from hm_ddp.examples.stepping import Gait, Stepper, StepMPC
 from hm_ddp.examples.systems import bounds, replay
+from hm_ddp.examples.uncertainty import NoisySensor, different_robot
 from hm_ddp.examples.video import push_arrows, save_video
 from hm_ddp.statespace import StateSpace, quat_log, quat_mul
 
@@ -217,14 +218,21 @@ def walk_problem(steps=6, length=0.25, height=0.74, model=None, clearance=0.02, 
     return m, p, xs, np.tile(hold, (N, 1))
 
 
-def controller(model, p, threads=None, steps=None, length=0.25):
+def controller(model, p, threads=None, steps=None, length=0.25, grip=0.6):
     """MPC for the walk. With ``steps``, the footholds adapt to the measured state;
-    otherwise it follows the fixed sketch in ``p``."""
+    otherwise it follows the fixed sketch in ``p``.
+
+    ``grip`` is the share of the floor's friction that the planner relies on. With less,
+    it also takes shorter catching steps, because a far foot pushes at a flat angle.
+    """
+    model = different_robot(model, "torso_link", friction=grip)
+    reach = 0.25 + 0.75 * grip
     dyn = MujocoCPU(model, nthread=threads, central=False)
     mpc = MPC(dyn, p, horizon=40, tau=0.1, feedback=0.5)
     if steps is None:
         return mpc
-    return StepMPC(mpc, Stepper(model, p.x0, steps, SOLE, gait=Gait(length=length)))
+    return StepMPC(mpc, Stepper(model, p.x0, steps, SOLE, gait=Gait(
+        length=length, ahead=(-0.35 * reach, 0.45 * reach), aside=(0.17, 0.42 * reach))))
 
 
 def walk(c, p, robot, pushes=(), **kwargs):
@@ -238,6 +246,11 @@ def main():
     ap.add_argument("--steps", type=int, default=8)
     ap.add_argument("--length", type=float, default=0.25, help="distance between footholds [m]")
     ap.add_argument("--fixed", action="store_true", help="keep the planned footholds")
+    ap.add_argument("--grip", type=float, default=0.6, help="share of the friction that the planner relies on")
+    ap.add_argument("--noise", type=float, default=0, help="errors of the state estimate, 1 is typical")
+    ap.add_argument("--payload", type=float, default=0, help="kg on the torso, unknown to the planner")
+    ap.add_argument("--floor", type=float, default=1, help="factor on the friction, unknown to the planner")
+    ap.add_argument("--strength", type=float, default=1, help="factor on the torques, unknown to the planner")
     ap.add_argument("--push", type=float, nargs=2, metavar=("X", "Y"), default=(0, 20), help="N s")
     ap.add_argument("--push-at", type=float, nargs="*", default=(1.6, 3.4), help="seconds; the direction alternates")
     ap.add_argument("--phases", type=int, default=50, help="for --plan")
@@ -260,12 +273,13 @@ def main():
         if args.video:
             save_video(model, xs, args.video, *view, goal=p.goal)
         return
-    robot = g1(soft=False, timestep=0.002)
+    robot = different_robot(g1(soft=False, timestep=0.002), "torso_link", args.payload, args.floor, args.strength)
+    sensor = NoisySensor(StateSpace(robot), robot.opt.timestep, args.noise) if args.noise else None
     dt = model.opt.timestep
     pushes = [(round(t / dt), (-1) ** i * np.r_[args.push, 0]) for i, t in enumerate(args.push_at)]
-    c = controller(model, p, args.threads, None if args.fixed else args.steps, args.length)
+    c = controller(model, p, args.threads, None if args.fixed else args.steps, args.length, args.grip)
     xs, us, times, up = walk(c, p, robot, pushes, extra_steps=60 if args.fixed else 800,
-                            latency="measured")
+                            latency="measured", sensor=sensor)
     print(f"{'walked' if up else 'FELL after'} {xs[-1, 0] - xs[0, 0]:.3f} m in {len(us) * dt:.2f} s, "
           f"final pelvis error {np.linalg.norm(xs[-1, :3] - p.goal[:3]):.3f} m, "
           f"largest torque {(np.abs(us) / robot.actuator_forcerange[:, 1]).max():.0%} of its limit, "

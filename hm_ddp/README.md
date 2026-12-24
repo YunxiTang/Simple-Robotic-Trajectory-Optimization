@@ -4,6 +4,15 @@ Constrained multiple-shooting DDP on MuJoCo dynamics: a Python rewrite of the
 solvers in `../ddp`. The AL and relaxed-barrier stages are replaced by one penalty
 and one outer loop.
 
+| | | |
+| :-: | :-: | :-: |
+| <img src="docs/gifs/acrobot.gif" width="270" alt="Acrobot swing-up"><br>Acrobot swing-up | <img src="docs/gifs/cart_double_pendulum.gif" width="270" alt="Double pendulum on a cart"><br>Double pendulum on a cart | <img src="docs/gifs/planar_quadrotor.gif" width="270" alt="Planar quadrotor"><br>Planar quadrotor |
+| <img src="docs/gifs/quadrotor3d.gif" width="270" alt="3D quadrotor between pillars"><br>3D quadrotor between pillars | <img src="docs/gifs/arm7.gif" width="270" alt="7-joint arm around a ball"><br>7-joint arm around a ball | <img src="docs/gifs/quadruped.gif" width="270" alt="ANYmal stands up and twists"><br>ANYmal stands up and twists |
+| <img src="docs/gifs/quadruped_trot.gif" width="270" alt="ANYmal trots, one long plan"><br>ANYmal trots, one long plan | <img src="docs/gifs/mpc_trot.gif" width="270" alt="ANYmal under MPC, pushed with 40 N s"><br>ANYmal under MPC, pushed with 40 N s | <img src="docs/gifs/g1_mpc.gif" width="270" alt="Unitree G1 under MPC, pushed with 40 N s"><br>Unitree G1 under MPC, pushed with 40 N s |
+| <img src="docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s |  |  |
+
+Green is the goal, red arrows are pushes. The full videos are in `videos/`.
+
 ## Setup and run
 
 ```sh
@@ -61,7 +70,7 @@ trajectory to 1e-5.
 | `cart_double_pendulum` | 6, 1, 300 | swing up on a short track | 0.7396 | 178 |
 | `arm7` | 14, 7, 200 | reach a point around a ball, torque and joint limits | 0.2158 | 53 |
 | `quadrotor3d` | 12, 4, 300 | fly between pillars and turn 180 degrees | 2.0167 | 186 |
-| `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 44 |
+| `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 42 |
 | `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2423 | 69 |
 
 The robot is ANYmal C from MuJoCo Menagerie (`examples/assets/anymal_c`, BSD-3-Clause),
@@ -147,7 +156,37 @@ when every plan took 30 ms, and 5 of 16 at 40 ms.
   recovered walks, 22 stopped within 2 cm of the goal; the other 3 were still stepping
   when the test ended at 8 s.
 
-Robustness depends on the settings. With the very soft contacts tried first, or the full
+### Errors the planner does not know about
+
+```sh
+uv run python -m hm_ddp.examples.humanoid --push 0 20 --noise 1 --payload 3 --floor 0.6 \
+    --strength 0.9 --video videos/g1_errors.mp4
+```
+
+The controller can get a noisy state estimate that drifts, and the simulated robot can
+have a payload, less floor friction and weaker motors (`examples/uncertainty.py`; the
+noise sizes are estimates, not measured on a G1). Of these, only friction matters much:
+with pushes of 40 N s, twice the usual noise, 10 kg of payload or 15 % weaker motors
+changed little. The planner therefore relies on only 60 % of the friction (`--grip`) and
+takes shorter catching steps, since a far foot pushes at a flat angle and slips. For 16
+pushes of 40 N s that were not used for tuning, with planning times ignored:
+
+| | Full grip assumed | 60 % assumed |
+| --- | --- | --- |
+| Normal floor | 14 of 16 stay up | 15 of 16 stay up |
+| 60 % of the friction | 6 of 16 | 11 of 16 |
+| Noise, 3 kg, 60 % friction, 90 % torque | 5 of 16 | 10 of 16 |
+
+With the measured planning times it was 15 of 16 on the normal floor, but only 7 of 16 with
+all the errors, where 100 of 4084 plans were late. With all the errors and weaker pushes,
+again with planning times ignored, 14 of 16 walks stay up at 10 N s, 15 at 20 N s and 11
+at 30 N s.
+
+The price is a slower return to the goal, and noise causes extra steps. A hard push can
+also turn into a run: one of the 15 walks was still 1.4 m from its goal after 38 steps.
+With 40 to 45 % of the friction, no 40 N s push was survived in the first tests.
+
+Robustness also depends on the settings. With the very soft contacts tried first, or the full
 feedback gains, the robot often fell even without a push.
 
 `--plan` solves the whole motion at once instead. It does not converge yet: after 85 s the
@@ -167,7 +206,7 @@ The robot is from MuJoCo Menagerie (`examples/assets/unitree_g1`, BSD-3-Clause).
 | `riccati.py` | Backward pass and linear rollout, compiled with Numba |
 | `solver.py` | `HMDDP`, `Options`, `Result` |
 | `mpc.py` | `MPC` |
-| `examples/` | Example systems, ANYmal and G1 walking, video output |
+| `examples/` | Example systems, ANYmal and G1 walking, sensor noise and model errors, video output |
 
 ## Limitations
 

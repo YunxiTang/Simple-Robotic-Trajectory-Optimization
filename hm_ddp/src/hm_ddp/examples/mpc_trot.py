@@ -21,7 +21,7 @@ from hm_ddp.examples.video import push_arrows, save_video
 
 
 def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=60,
-             limit=LEG_TORQUE, fallen=0.25, latency=0.0):
+             limit=LEG_TORQUE, fallen=0.25, latency=0.0, sensor=None):
     """Run the controller on ``plant``, which may differ from the planning model.
 
     Planning starts every ``every`` steps, for the state predicted at the end of that
@@ -31,6 +31,8 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
     plan that returns it, or "measured" for the real time. ``delay=False`` applies plans
     immediately.
 
+    ``sensor`` turns the true state into the one that the controller sees; it is called
+    once per step of ``plant``. The returned states are the true ones.
     ``pushes`` holds (step, impulse): a change of trunk momentum in N s, world frame.
     A controller with a method ``finished(t)`` can end the simulation early.
     ``limit`` is the torque limit and ``fallen`` the trunk height that counts as a fall.
@@ -42,7 +44,8 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
     d = mujoco.MjData(plant)
     nq, mass = plant.nq, plant.body_subtreemass[1]
     d.qpos[:], d.qvel[:] = p.x0[:nq], p.x0[nq:]
-    x, states, controls, times = p.x0.copy(), [p.x0.copy()], [], []
+    sensor = sensor or (lambda x: x)
+    x, states, controls, times = sensor(p.x0.copy()), [p.x0.copy()], [], []
 
     def control(plan, t, x):
         t0, (xs, us, K) = plan
@@ -58,7 +61,7 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
         for step, impulse in pushes:
             if step == t:
                 d.qvel[:3] += np.asarray(impulse) / mass
-                x = np.r_[d.qpos, d.qvel]
+                x = sensor(np.r_[d.qpos, d.qvel])
         if t == ready:
             start, at = x, t
             if delay:
@@ -79,12 +82,12 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
             else:
                 plan = following
         for _ in range(sub):
-            d.ctrl[:] = control(plan, t, np.r_[d.qpos, d.qvel])
+            d.ctrl[:] = control(plan, t, x)
             mujoco.mj_step(plant, d)
-        x = np.r_[d.qpos, d.qvel]
-        states.append(x)
+            x = sensor(np.r_[d.qpos, d.qvel])
+        states.append(np.r_[d.qpos, d.qvel])
         controls.append(d.ctrl.copy())
-        if x[2] < fallen:
+        if d.qpos[2] < fallen:
             return np.array(states), np.array(controls), np.array(times), False
     return np.array(states), np.array(controls), np.array(times), True
 
