@@ -2,7 +2,7 @@
 
 Trajectory optimization and optimal control for simple robotic systems, mostly in
 MATLAB with some Python: differential dynamic programming (DDP/SLQ) and its multiple-shooting and
-constrained variants, with direct methods for comparison.
+constrained variants.
 
 ## Layout
 
@@ -13,15 +13,11 @@ constrained variants, with direct methods for comparison.
 | `ddp/relaxed_barrier/` | Constrained MS-DDP using a relaxed log barrier |
 | `ddp/al_barrier/` | Relaxed-barrier polishing, warm-started from the AL solution |
 | `hm_ddp/` | Python rewrite: unified constrained multiple-shooting DDP on MuJoCo ([README](hm_ddp/README.md)) |
-| `direct_methods/collocation/` | Direct collocation with OptimTraj |
-| `direct_methods/shooting/` | Direct shooting |
 | `numerical_optimal_control/` | Course material: DDP and SLQ-MPC for cart-pole and pendubot |
-| `sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation |
-| `legged_robots/` | Three-link biped: modelling, control and gait optimization |
-| `manipulator/iiwa/` | iLQR in Python with Drake (`pydrake`) |
 | `tools/` | Standalone scripts: box QP demo, barrier plot, finite-difference check |
 | `docs/` | Reference figure for the relaxed barrier function |
 | `third_party/OptimTraj/` | [OptimTraj](https://github.com/MatthewPeterKelly/OptimTraj) by Matthew P. Kelly (MIT) |
+| `third_party/sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation |
 
 ### DDP examples by system
 
@@ -51,4 +47,3 @@ MAIN_MultiShoot
   (requires the Symbolic Math Toolbox).
 - `ddp/al_barrier/*` loads `x_al.mat` and `u_al.mat` from the matching
   `ddp/augmented_lagrangian/*` folder. Run that example first to refresh them.
-- In `legged_robots/`, run `set_path` first.

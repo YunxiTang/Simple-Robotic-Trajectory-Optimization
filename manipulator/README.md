@@ -1,1 +1,0 @@
-iLQR for Robotic Manipulator

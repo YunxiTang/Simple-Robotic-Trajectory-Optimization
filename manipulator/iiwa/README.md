@@ -1,1 +1,0 @@
-KUKA IIWA
