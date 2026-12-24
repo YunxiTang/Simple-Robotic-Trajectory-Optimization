@@ -41,7 +41,8 @@ multipliers, with float64 CPU MuJoCo and reaches 1e-6.
 Each outer iteration minimizes the cost plus an *augmented barrier* penalty with
 multiple-shooting DDP, updates the multipliers, and shrinks `tau`. The penalty is
 a relaxed log barrier shifted and scaled by the multipliers, so it is also an
-augmented Lagrangian. See `src/hm_ddp/penalty.py` for the formula.
+augmented Lagrangian. See `src/hm_ddp/penalty.py` for the formula, and
+[docs/algorithm.md](docs/algorithm.md) for a full description of the algorithm.
 
 Each inner iteration:
 
