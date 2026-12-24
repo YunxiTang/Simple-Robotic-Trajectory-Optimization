@@ -58,6 +58,19 @@ def add_arrow(scene, start, end, width=0.03, rgba=(0.9, 0.1, 0.1, 1)):
                          np.array(start, float), np.array(end, float))
 
 
+def push_arrows(xs, pushes, height=0.1, steps=30):
+    """A ``decorate`` function that shows each (step, impulse) for a moment."""
+    def decorate(scene, t):
+        for step, impulse in pushes:
+            size = np.linalg.norm(impulse)
+            if step <= t < step + steps and size:
+                n = np.asarray(impulse) / size
+                tip = xs[step, :3] + [0, 0, height] - 0.15 * n
+                add_arrow(scene, tip - (0.15 + 0.01 * size) * n, tip)
+
+    return decorate
+
+
 def add_path(scene, points):
     for q in points:
         add_geom(scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.012] * 3, q, rgba=(0.8, 0.2, 0.2, 1))

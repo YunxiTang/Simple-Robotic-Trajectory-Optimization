@@ -1,24 +1,11 @@
 """Sequential parts of a DDP iteration, compiled with Numba.
 
-The explicit loops avoid per-step NumPy call overhead, which dominates for the
-small state and input sizes used here.
+Compiling the loop over time avoids NumPy call overhead, which matters for small
+systems. The matrix products use BLAS (through SciPy), which matters for large ones.
 """
 
 import numpy as np
 from numba import njit
-
-
-@njit(cache=True)
-def _quad(P, V, S, out):
-    """out += P' V S."""
-    n, a, b = V.shape[0], P.shape[1], S.shape[1]
-    for j in range(b):
-        for i in range(n):
-            vs = 0.0
-            for m in range(n):
-                vs += V[i, m] * S[m, j]
-            for r in range(a):
-                out[r, j] += P[i, r] * vs
 
 
 @njit(cache=True)
@@ -52,15 +39,15 @@ def _chol_solve(H, rhs):
 
 @njit(cache=True)
 def backward(A, B, gaps, lx, lu, lxx, luu, lux, vx, vxx, reg):
-    """Riccati recursion with gaps. Returns (ok, k, K, V); not ok if Quu is not PD.
+    """Riccati recursion with gaps. Returns (ok, k, K, v, V); not ok if Quu is not PD.
 
-    V[t] is the Hessian of the value function (cost to go) at x_t.
+    v[t] and V[t] are the gradient and Hessian of the value function (cost to go) at x_t.
     """
     N, nx, nu = B.shape
     k, K = np.zeros((N, nu)), np.zeros((N, nu, nx))
     vx, vxx = vx.copy(), vxx.copy()
-    V = np.empty((N + 1, nx, nx))
-    V[N] = vxx
+    v, V = np.empty((N + 1, nx)), np.empty((N + 1, nx, nx))
+    v[N], V[N] = vx, vxx
     vxp = np.empty(nx)
     rhs = np.empty((nu, 1 + nx))
     for t in range(N - 1, -1, -1):
@@ -68,16 +55,10 @@ def backward(A, B, gaps, lx, lu, lxx, luu, lux, vx, vxx, reg):
             vxp[i] = vx[i]
             for m in range(nx):
                 vxp[i] += vxx[i, m] * gaps[t, m]
-        Qx, Qu = lx[t].copy(), lu[t].copy()
-        for i in range(nx):
-            for j in range(nx):
-                Qx[j] += A[t, i, j] * vxp[i]
-            for j in range(nu):
-                Qu[j] += B[t, i, j] * vxp[i]
-        Qxx, Quu, Qux = lxx[t].copy(), luu[t].copy(), lux[t].copy()
-        _quad(A[t], vxx, A[t], Qxx)
-        _quad(B[t], vxx, B[t], Quu)
-        _quad(B[t], vxx, A[t], Qux)
+        At, Bt = np.ascontiguousarray(A[t]), np.ascontiguousarray(B[t])
+        Qx, Qu = lx[t] + At.T @ vxp, lu[t] + Bt.T @ vxp
+        VA, VB = vxx @ At, vxx @ Bt
+        Qxx, Quu, Qux = lxx[t] + At.T @ VA, luu[t] + Bt.T @ VB, lux[t] + Bt.T @ VA
 
         H = Quu.copy()
         for i in range(nu):
@@ -86,31 +67,17 @@ def backward(A, B, gaps, lx, lu, lxx, luu, lux, vx, vxx, reg):
             for j in range(nx):
                 rhs[i, 1 + j] = -Qux[i, j]
         if not _chol_solve(H, rhs):
-            return False, k, K, V
+            return False, k, K, v, V
         k[t], K[t] = rhs[:, 0], rhs[:, 1:]
 
-        # vx = Qx + K'(Quu k + Qu) + Qux' k,  vxx = Qxx + K'(Quu K + Qux) + Qux' K
-        for i in range(nx):
-            vx[i] = Qx[i]
-            for j in range(nx):
-                vxx[i, j] = Qxx[i, j]
-        for a in range(nu):
-            w = Qu[a]
-            for b in range(nu):
-                w += Quu[a, b] * k[t, b]
-            for i in range(nx):
-                vx[i] += K[t, a, i] * w + Qux[a, i] * k[t, a]
-            for j in range(nx):
-                w = Qux[a, j]
-                for b in range(nu):
-                    w += Quu[a, b] * K[t, b, j]
-                for i in range(nx):
-                    vxx[i, j] += K[t, a, i] * w + Qux[a, i] * K[t, a, j]
+        kt, Kt = k[t], K[t]
+        vx = Qx + Kt.T @ (Quu @ kt + Qu) + Qux.T @ kt
+        vxx = Qxx + Kt.T @ (Quu @ Kt + Qux) + Qux.T @ Kt
         for i in range(nx):
             for j in range(i):
                 vxx[i, j] = vxx[j, i] = 0.5 * (vxx[i, j] + vxx[j, i])
-        V[t] = vxx
-    return True, k, K, V
+        v[t], V[t] = vx, vxx
+    return True, k, K, v, V
 
 
 @njit(cache=True)
@@ -132,24 +99,3 @@ def linear_rollout(A, B, gaps, k, K):
                 s += B[t, i, a] * du[t, a]
             dx[t + 1, i] = s
     return dx, du
-
-
-@njit(cache=True)
-def costates(A, lx, lxx, lux, vx, vxx, dx, du):
-    """Multipliers p[t] of the linearized dynamics into x_t, for t = 1..N."""
-    N, nx = lx.shape
-    nu = du.shape[1]
-    p = np.zeros((N + 1, nx))
-    for i in range(nx):
-        p[N, i] = vx[i]
-        for j in range(nx):
-            p[N, i] += vxx[i, j] * dx[N, j]
-    for t in range(N - 1, 0, -1):
-        for i in range(nx):
-            s = lx[t, i]
-            for j in range(nx):
-                s += lxx[t, i, j] * dx[t, j] + A[t, j, i] * p[t + 1, j]
-            for a in range(nu):
-                s += lux[t, a, i] * du[t, a]
-            p[t, i] = s
-    return p

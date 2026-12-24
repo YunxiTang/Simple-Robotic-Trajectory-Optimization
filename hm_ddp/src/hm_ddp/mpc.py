@@ -18,11 +18,15 @@ class MPC:
     the difference is a gap at the first node, which the step closes. The terminal
     equality of the long problem is dropped, and ``Qf`` is applied to the end of the
     window.
+
+    ``feedback`` scales the returned gains. They are computed for the planned contacts, so
+    less than 1 can be steadier when the real contacts differ.
     """
 
     def __init__(self, dyn: Dynamics, problem: Problem, horizon: int = 40,
-                 iterations: int = 1, tau: float = 1e-2, phases: int | None = None):
-        self.dyn, self.horizon = dyn, horizon
+                 iterations: int = 1, tau: float = 1e-2, phases: int | None = None,
+                 feedback: float = 1.0):
+        self.dyn, self.horizon, self.feedback = dyn, horizon, feedback
         self.problem = replace(problem, N=horizon, terminal_idx=(), terminal_fn=None)
         self.xref = problem.xf
         self.uref = np.broadcast_to(problem.uref, (problem.N, dyn.nu))
@@ -45,4 +49,4 @@ class MPC:
         p = replace(self.problem, x0=x, xf=xref, uref=uref)
         r = HMDDP(self.dyn, p, self.options).solve(xs, us)
         self.t, self.xs, self.us = t, r.xs, r.us
-        return r.xs, r.us, r.K
+        return r.xs, r.us, self.feedback * r.K

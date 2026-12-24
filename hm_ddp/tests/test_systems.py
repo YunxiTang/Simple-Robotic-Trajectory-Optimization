@@ -4,6 +4,7 @@ import pytest
 
 from hm_ddp import HMDDP, MujocoCPU
 from hm_ddp.examples.systems import FEET, SYSTEMS, replay
+from hm_ddp.penalty import AugmentedBarrier
 
 
 @pytest.mark.parametrize("name", SYSTEMS)
@@ -15,9 +16,7 @@ def test_system_converges_and_replays(name):
     assert max(r.max_violation, r.terminal_error) < 1e-6 and r.max_gap < 1e-8
     # plain MuJoCo stepping with the feedback gains reproduces the trajectory
     closed = replay(model, p.x0, r.us, r.xs, r.K, dyn.space)
-    # (walking amplifies rounding more than the other motions)
-    drift = np.abs(dyn.space.diff(closed, r.xs)).max()
-    assert drift < (5e-3 if name == "quadruped_trot" else 1e-5)
+    assert np.abs(dyn.space.diff(closed, r.xs)).max() < 1e-5
     if name == "quadruped_trot":
         assert_trots(model, r.xs)
 
@@ -42,9 +41,16 @@ def test_merge_closes_gaps():
     solver = HMDDP(dyn, p, options)
     x, u, gaps = solver.initialize(xs + 0.01, us)
     assert np.abs(gaps).max() > 1e-4
-    X, U, G = solver._merge(x, u, np.zeros((p.N, dyn.nu, dyn.space.ndx)))
+    pen = AugmentedBarrier(p.path(x[:-1], u).shape, p.terminal(x[-1], dyn).shape, 0.1)
+    K = np.zeros((p.N, dyn.nu, dyn.space.ndx))
+    X, U, G = solver._merge(x, u, K, pen)
     assert np.abs(G).max() == 0 and len(solver.starts) == 1
     np.testing.assert_allclose(dyn.step(X[:-1], U), X[1:], atol=1e-12)
+    # unstable feedback: the simulation strays far away, so the phases are kept
+    solver._set_phases(options.phases)
+    x, u, _ = solver.initialize(xs + 0.01, us)
+    K[:, :, :7] = 1e4 * np.eye(7)
+    assert solver._merge(x, u, K, pen) is None and len(solver.starts) == options.phases
 
 
 def test_diverging_guess_is_reported():

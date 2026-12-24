@@ -13,7 +13,7 @@ import numpy as np
 from .dynamics import Dynamics
 from .penalty import AugmentedBarrier
 from .problem import Problem
-from .riccati import backward, costates, linear_rollout
+from .riccati import backward, linear_rollout
 
 
 @dataclass
@@ -27,6 +27,7 @@ class Options:
     tol_early: float = 1e-4  # looser inner tolerance, tightened along with tau
     gap_tol: float = 1e-8
     armijo: float = 1e-4
+    gap_factor: float = 10.0  # on the quadratic cost of gaps in the line search
     max_outer: int = 30
     con_tol: float = 1e-6  # violation, terminal error and complementarity
     tau0: float = 0.1
@@ -117,17 +118,18 @@ class HMDDP:
         self.steps = self.p.N // phases
         self.starts = np.arange(phases) * self.steps
 
-    def _merge(self, xs, us, K):
+    def _merge(self, xs, us, K, pen):
         """Close all gaps by simulating with feedback from x0, then use one phase.
 
-        Returns None and keeps the phases if that simulation diverges.
+        Returns None and keeps the phases if that simulation strays far from the plan.
         """
         starts = self.starts
         self._set_phases(1)
         X, U, gaps = self._simulate(
             xs[None, :1], xs, us, np.zeros_like(us), K, np.zeros(1)
         )
-        if np.isfinite(X).all():
+        before, after = self._objective(xs, us, pen), self._objective(X[0], U[0], pen)
+        if after - before < 10 * (1 + abs(before)):  # also false for NaN
             return X[0], U[0], gaps[0]
         self._set_phases(len(starts))
         return None
@@ -188,7 +190,7 @@ class HMDDP:
             if terms is None:
                 terms = self._expand(xs, us, pen)
             lx, lu, lxx, luu, lux, vx, vxx = terms
-            pd, k, K_new, V = backward(A, B, gaps, *terms, reg)
+            pd, k, K_new, v, V = backward(A, B, gaps, *terms, reg)
             if not pd:
                 reg = max(10 * reg, 1e-6)
                 if reg > 1e8:
@@ -205,13 +207,15 @@ class HMDDP:
                 break
             # Merit: the objective plus the predicted cost of closing the gaps, from the
             # quadratic model of the value function at the phase starts. The step is a
-            # descent direction for it, and unlike an l1 penalty it has no weight to
-            # tune and does not reject good steps for their second-order gaps.
+            # descent direction for it, and unlike an l1 penalty it does not reject good
+            # steps for their second-order gaps. The quadratic term is raised by a
+            # factor, since the model hardly prices gaps in some directions; 10 and 100
+            # work alike.
             j = self.starts[1:]
-            p = costates(A, lx, lxx, lux, vx, vxx, dx, du)[j]
+            p = v[j] + np.einsum("tij,tj->ti", V[j], dx[j])  # multipliers of the gaps
             linear, quad = self._gap_cost(gaps[j - 1], p, V[j])
-            m0 = J + linear + 0.5 * quad
-            slope_merit = slope - linear - quad
+            m0 = J + linear + 0.5 * o.gap_factor * quad
+            slope_merit = min(slope - linear - o.gap_factor * quad, 0.0)
             noise = self.noise * (1 + abs(m0))
             # the full step usually passes, so only try the others when it does not
             for alphas in (self.alphas[:1], self.alphas[1:]):
@@ -222,7 +226,7 @@ class HMDDP:
                 with np.errstate(all="ignore"):
                     Js = self._objective(X, U, pen)
                     linear, quad = self._gap_cost(G[:, j - 1], p, V[j])
-                    merit = Js + linear + 0.5 * quad
+                    merit = Js + linear + 0.5 * o.gap_factor * quad
                 ok = merit <= m0 + o.armijo * alphas * slope_merit + noise
                 if ok.any():
                     break
@@ -276,7 +280,7 @@ class HMDDP:
             if self.merge and not ok and len(self.starts) > 1:
                 # Typically a kink of the contact dynamics, where multiple shooting can
                 # zigzag forever with small gaps. Single shooting has no gaps to trade.
-                merged = self._merge(xs, us, K)
+                merged = self._merge(xs, us, K, pen)
                 if merged:
                     xs, us, gaps = merged
                     xs, us, gaps, AB, K, ok, more = self._minimize(xs, us, gaps, None, pen, tol)

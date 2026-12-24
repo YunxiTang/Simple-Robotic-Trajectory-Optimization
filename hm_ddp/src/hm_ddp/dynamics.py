@@ -44,13 +44,26 @@ def central_difference(step, space, x, u, eps):
     return jac[:, :, :ndx], jac[:, :, ndx:]
 
 
+def forward_difference(step, space, x, u, eps):
+    """Like ``central_difference`` at half the cost, with an error of order ``eps``."""
+    nb, ndx, nu = len(x), space.ndx, u.shape[1]
+    n = ndx + nu
+    d = np.concatenate([np.zeros((1, n)), eps * np.eye(n)])
+    xp = space.integrate(x[:, None], d[None, :, :ndx]).reshape(-1, space.nx)
+    up = (u[:, None] + d[None, :, ndx:]).reshape(-1, nu)
+    y = step(xp, up).reshape(nb, 1 + n, space.nx)
+    jac = np.swapaxes(space.diff(y[:, 1:], y[:, :1]), 1, 2) / eps
+    return jac[:, :, :ndx], jac[:, :, ndx:]
+
+
 class MujocoCPU:
     """Float64 MuJoCo, multithreaded over the batch. State is [qpos, qvel]."""
 
     precision = float(np.finfo(float).eps)
     max_value = 1e6  # states or controls beyond this count as diverged
 
-    def __init__(self, model: mujoco.MjModel, nthread: int | None = None, eps: float = 1e-6):
+    def __init__(self, model: mujoco.MjModel, nthread: int | None = None, eps: float = 1e-6,
+                 central: bool = True):
         self.space = StateSpace(model)
         # By default MuJoCo resets a diverged state to qpos0, which would look like a
         # valid step. ``step`` returns NaN for such rows instead.
@@ -61,6 +74,7 @@ class MujocoCPU:
         self.nu = model.nu
         self.dt = model.opt.timestep
         self.eps = eps
+        self.difference = central_difference if central else forward_difference
         nthread = nthread or os.cpu_count() or 1
         self._data = [mujoco.MjData(model) for _ in range(nthread)]
         self._pool = rollout.Rollout(nthread=nthread)
@@ -82,7 +96,7 @@ class MujocoCPU:
         return y
 
     def linearize(self, x, u):
-        return central_difference(self.step, self.space, x, u, self.eps)
+        return self.difference(self.step, self.space, x, u, self.eps)
 
     def close(self):
         self._pool.close()

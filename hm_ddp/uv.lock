@@ -323,6 +323,8 @@ dependencies = [
     { name = "numba" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [package.optional-dependencies]
@@ -334,8 +336,6 @@ warp = [
 dev = [
     { name = "matplotlib" },
     { name = "pytest" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [package.metadata]
@@ -344,6 +344,7 @@ requires-dist = [
     { name = "mujoco-warp", marker = "extra == 'warp'", specifier = ">=4.2.0" },
     { name = "numba", specifier = ">=0.61" },
     { name = "numpy", specifier = ">=2" },
+    { name = "scipy" },
 ]
 provides-extras = ["warp"]
 
@@ -351,7 +352,6 @@ provides-extras = ["warp"]
 dev = [
     { name = "matplotlib" },
     { name = "pytest" },
-    { name = "scipy" },
 ]
 
 [[package]]

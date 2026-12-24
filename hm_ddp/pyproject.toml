@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Hybrid multiple-shooting DDP on MuJoCo dynamics"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["mujoco>=3.3", "numba>=0.61", "numpy>=2"]
+dependencies = ["mujoco>=3.3", "numba>=0.61", "numpy>=2", "scipy"]
 
 [project.optional-dependencies]
 warp = [
@@ -12,7 +12,7 @@ warp = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "scipy", "matplotlib"]
+dev = ["pytest", "matplotlib"]
 
 [build-system]
 requires = ["hatchling"]

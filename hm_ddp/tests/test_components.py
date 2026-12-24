@@ -109,7 +109,7 @@ def test_backward_matches_dense_kkt():
     M = rng.normal(size=(N, nx + nu, nx + nu))
     H = M @ M.transpose(0, 2, 1) + np.eye(nx + nu)
     vx, vxx = rng.normal(size=nx), 2 * np.eye(nx)
-    ok, k, K, V = backward(A, B, gaps, lx, lu, H[:, :nx, :nx].copy(), H[:, nx:, nx:].copy(),
+    ok, k, K, v, V = backward(A, B, gaps, lx, lu, H[:, :nx, :nx].copy(), H[:, nx:, nx:].copy(),
                         H[:, nx:, :nx].copy(), vx, vxx, 0.0)
     dx, du = linear_rollout(A, B, gaps, k, K)
 

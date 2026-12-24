@@ -16,13 +16,15 @@ import numpy as np
 
 from hm_ddp import MPC, MujocoCPU
 from hm_ddp.examples.systems import LEG_TORQUE, trot_problem
-from hm_ddp.examples.video import add_arrow, save_video
+from hm_ddp.examples.video import push_arrows, save_video
 
 
-def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=60):
+def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=60,
+             limit=LEG_TORQUE, fallen=0.25):
     """Run the controller on ``plant``, which may differ from the planning model.
 
     ``pushes`` holds (step, impulse): a change of trunk momentum in N s, world frame.
+    ``limit`` is the torque limit and ``fallen`` the trunk height that counts as a fall.
     Returns states and controls at the planning step, planning times, and whether the
     trunk stayed up.
     """
@@ -36,7 +38,7 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
     def control(plan, t, x):
         t0, (xs, us, K) = plan
         i = t - t0
-        return np.clip(us[i] + K[i] @ dyn.space.diff(x, xs[i]), -LEG_TORQUE, LEG_TORQUE)
+        return np.clip(us[i] + K[i] @ dyn.space.diff(x, xs[i]), -limit, limit)
 
     plan = following = (0, controller.plan(0, x))
     for t in range(p.N + extra_steps):
@@ -64,7 +66,7 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
         x = np.r_[d.qpos, d.qvel]
         states.append(x)
         controls.append(d.ctrl.copy())
-        if x[2] < 0.25:
+        if x[2] < fallen:
             return np.array(states), np.array(controls), np.array(times), False
     return np.array(states), np.array(controls), np.array(times), True
 
@@ -96,15 +98,8 @@ def main():
           f"peak torque {np.abs(us).max():.0f} N m, planning time {1e3 * np.median(times):.0f} ms "
           f"(median) {1e3 * times.max():.0f} ms (max) for every {2e3 * dyn.dt:.0f} ms")
     if args.video:
-        def arrows(scene, t):
-            for step, impulse in pushes:
-                if step <= t < step + 30:
-                    n = impulse / np.linalg.norm(impulse)
-                    tip = xs[step, :3] + [0, 0, 0.1]
-                    add_arrow(scene, tip - 0.012 * np.linalg.norm(impulse) * n - 0.15 * n, tip - 0.15 * n)
-
         save_video(model, xs, args.video, (args.distance / 2, 0, 0.3), 2.2 + 0.9 * args.distance,
-                   145, -20, decorate=arrows, goal=p.goal)
+                   145, -20, decorate=push_arrows(xs, pushes), goal=p.goal)
 
 
 if __name__ == "__main__":

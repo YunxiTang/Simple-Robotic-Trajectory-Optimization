@@ -1,0 +1,215 @@
+"""Unitree G1 walks: a plan for the whole motion, or model predictive control.
+
+    uv run python -m hm_ddp.examples.humanoid --push 0 20 --video videos/g1_mpc.mp4
+    uv run python -m hm_ddp.examples.humanoid --plan --video videos/g1_plan.mp4
+
+As for the trot in ``systems.py``, the timing, footholds and a kinematic sketch are
+given, and the torques, contact forces and actual motion are optimized. The controller
+plans with a softened model, and the simulated robot keeps the original one.
+"""
+
+import argparse
+import time
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+from hm_ddp import HMDDP, MPC, MujocoCPU, Options, Problem
+from hm_ddp.examples.mpc_trot import simulate
+from hm_ddp.examples.systems import bounds, replay
+from hm_ddp.examples.video import push_arrows, save_video
+from hm_ddp.statespace import StateSpace, quat_log, quat_mul
+
+G1 = Path(__file__).parent / "assets" / "unitree_g1" / "g1.xml"
+FEET = ("left_foot", "right_foot")
+SOLE = 0.035  # x of the middle of the four contact points, in the foot frame
+KNEE_BEND = 0.5  # rad, in the initial guess for the inverse kinematics
+
+
+def g1(soft=True, timestep=0.01):
+    """G1 with torque motors on a floor, with contacts only at the feet.
+
+    ``soft`` makes the contact force build up over 3 mm and replaces the dry
+    friction of the joints by damping, so that the planner sees smooth dynamics.
+    """
+    spec = mujoco.MjSpec.from_file(str(G1))
+    spec.option.timestep = timestep
+    spec.option.cone, spec.option.impratio = mujoco.mjtCone.mjCONE_PYRAMIDAL, 10
+    for g in spec.geoms:
+        g.contype = g.conaffinity = 0
+        if g.classname.name == "foot":
+            g.contype = 1
+            if soft:
+                g.solimp[:3] = [0.3, 0.95, 0.003]
+    if soft:
+        for j in spec.joints:
+            if j.type == mujoco.mjtJoint.mjJNT_HINGE:
+                j.frictionloss, j.damping = 0, [0.5, 0, 0]
+    for a in spec.actuators:
+        a.set_to_motor()  # keeps the force range, which gives the torque limits
+        a.ctrllimited = False
+    spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=[8, 8, 0.1], contype=0,
+                            conaffinity=1, rgba=[0.6, 0.6, 0.6, 1])
+    spec.worldbody.add_light(pos=[0, -2, 4], dir=[0, 0.4, -1], diffuse=[0.5] * 3)
+    spec.add_texture(type=mujoco.mjtTexture.mjTEXTURE_SKYBOX, width=64, height=384,
+                     builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT, rgb1=[.95, .97, 1], rgb2=[.6, .72, .85])
+    return spec.compile()
+
+
+class Kinematics:
+    """Whole-body poses with given foot positions (flat, facing x) and centre of mass."""
+
+    def __init__(self, model):
+        self.m, self.d = model, mujoco.MjData(model)
+        self.sites = [model.site(n).id for n in FEET]
+
+    def solve(self, qpos, feet, com, height):
+        """Move the pelvis (upright) and legs of ``qpos``; ``com`` is its x, y goal."""
+        m, d = self.m, self.d
+        q, J = qpos.copy(), np.zeros((6, m.nv))
+        q[2], q[3:7] = height, [1, 0, 0, 0]
+        for _ in range(100):
+            d.qpos[:] = q
+            mujoco.mj_forward(m, d)
+            shift = com - d.subtree_com[1, :2]
+            err = np.abs(shift).max()
+            q[:2] += shift
+            for i, s in enumerate(self.sites):
+                mujoco.mj_jacSite(m, d, J[:3], J[3:], s)
+                quat = np.zeros(4)
+                mujoco.mju_mat2Quat(quat, d.site_xmat[s])
+                e = np.r_[feet[i] - d.site_xpos[s] - np.r_[shift, 0], -quat_log(quat)]
+                err = max(err, np.abs(e).max())
+                leg = slice(6 + 6 * i, 12 + 6 * i)
+                q[7:][6 * i : 6 * i + 6] += np.clip(np.linalg.solve(J[:, leg], e), -0.2, 0.2)
+            if err < 1e-9:
+                return q
+        raise ValueError("the feet cannot reach these positions")
+
+    def balance(self, q):
+        """Lower ``q`` until the floor carries the weight. Returns it and the torques."""
+        m, d = self.m, self.d
+        lo, hi = 0.0, 0.02
+        for _ in range(60):
+            depth = (lo + hi) / 2
+            d.qpos[:], d.qvel[:], d.qacc[:] = q, 0, 0
+            d.qpos[2] -= depth
+            mujoco.mj_inverse(m, d)
+            lo, hi = (depth, hi) if d.qfrc_inverse[2] > 0 else (lo, depth)
+        return d.qpos.copy(), d.qfrc_inverse[6:].copy(), d.qfrc_inverse[:6].copy()
+
+
+def pendulum(zmp, height, dt):
+    """Path of a linear inverted pendulum whose support point follows ``zmp`` (N+1, 2)."""
+    n, k = len(zmp), height / (9.81 * dt**2)
+    A = np.diag(np.full(n, 1 + 2 * k)) - k * (np.eye(n, k=1) + np.eye(n, k=-1))
+    A[0], A[-1] = np.eye(n)[0], np.eye(n)[-1]  # start and end at rest over the support
+    return np.linalg.solve(A, zmp)
+
+
+def walk_sketch(feet, dt, steps, length, swing=0.4, both=0.12, start=0.5, lift=0.06):
+    """Foot positions (N+1, 2, 3) and support point (N+1, 2) for walking along x."""
+    ss = lambda s: np.clip(s, 0, 1) ** 2 * (3 - 2 * np.clip(s, 0, 1))
+    T = 2 * start + steps * (swing + both) - both
+    t = np.arange(round(T / dt) + 1) * dt
+    pos, sole = np.tile(feet, (len(t), 1, 1)), np.r_[SOLE, 0]
+    middle = lambda p: p[:, :2].mean(0) + sole
+    now = feet.copy()
+    knots, points = [0.0, start - 0.3], [middle(now), middle(now)]
+    for k in range(steps):
+        i, a = k % 2, start + k * (swing + both)  # the left foot first
+        x = length * (k + 1) if k < steps - 1 else now[1 - i, 0] - feet[1 - i, 0]
+        support = now[1 - i, :2] + sole
+        knots += [a, a + swing]
+        points += [support, support]
+        s = (t - a) / swing
+        pos[:, i, 0] = np.where(s > 0, now[i, 0] + (feet[i, 0] + x - now[i, 0]) * ss(s), pos[:, i, 0])
+        pos[:, i, 2] += np.where((s > 0) & (s < 1), lift * np.sin(np.pi * np.clip(s, 0, 1)) ** 2, 0)
+        now[i, 0] = feet[i, 0] + x
+    knots += [T - start + 0.3, T]
+    points += [middle(now), middle(now)]
+    zmp = np.stack([np.interp(t, knots, np.array(points)[:, c]) for c in range(2)], 1)
+    return pos, zmp
+
+
+def walk_problem(steps=6, length=0.25, height=0.74, model=None):
+    """G1 takes ``steps`` steps, the last one to close the stance, and stands still."""
+    m = model or g1()
+    kin, dt = Kinematics(m), m.opt.timestep
+    q = m.key_qpos[0].copy()
+    for leg in (7, 13):
+        q[leg], q[leg + 3], q[leg + 4] = -KNEE_BEND / 2, KNEE_BEND, -KNEE_BEND / 2
+    feet = np.array([[0, 0.11, 0.035], [0, -0.11, 0.035]])
+    q = kin.solve(q, feet, np.array([SOLE, 0]), height)
+    q, hold, _ = kin.balance(q)
+    x0 = np.r_[q, np.zeros(m.nv)]
+    depth = height - q[2]
+    feet[:, 2] -= depth
+    pos, zmp = walk_sketch(feet, dt, steps, length)
+    com = pendulum(zmp, height=0.66, dt=dt)
+    qs = [q]
+    for f, c in zip(pos[1:], com[1:]):
+        qs.append(kin.solve(qs[-1], f, c, q[2]))
+    xs = np.c_[qs, np.zeros((len(qs), m.nv))]
+    xs[1:-1, m.nq :] = StateSpace(m).diff(xs[2:], xs[:-2])[:, : m.nv] / (2 * dt)
+    N, limit = len(xs) - 1, m.actuator_forcerange[:, 1]
+    joints = np.r_[[2.0] * 12, [2.0] * 3, [0.5] * 14]
+    w = np.r_[[20] * 6, joints, [.02] * m.nv]
+    path, jac = bounds(limit, 2 * m.nv)
+    p = Problem(x0, xs, N, Q=np.diag(w), R=np.diag(1e-4 * (88 / limit) ** 2), path=path, path_jac=jac, uref=hold,
+                Qf=np.diag(np.r_[[20] * 6, joints, [1] * m.nv]), terminal_idx=(0, 1, 2, 3, 4, 5))
+    return m, p, xs, np.tile(hold, (N, 1))
+
+
+def controller(model, p, threads=None):
+    dyn = MujocoCPU(model, nthread=threads, central=False)
+    return MPC(dyn, p, horizon=40, tau=0.1, feedback=0.5)
+
+
+def walk(c, p, robot, pushes=(), **kwargs):
+    """Simulate the controller ``c`` on ``robot``, see ``simulate``."""
+    return simulate(c, robot, p, pushes=pushes, limit=robot.actuator_forcerange[:, 1], fallen=0.5, **kwargs)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--plan", action="store_true", help="solve the whole motion once instead of MPC")
+    ap.add_argument("--steps", type=int, default=8)
+    ap.add_argument("--length", type=float, default=0.25, help="distance between footholds [m]")
+    ap.add_argument("--push", type=float, nargs=2, metavar=("X", "Y"), default=(0, 20), help="N s")
+    ap.add_argument("--push-at", type=float, nargs="*", default=(1.6, 3.4), help="seconds; the direction alternates")
+    ap.add_argument("--phases", type=int, default=50, help="for --plan")
+    ap.add_argument("--threads", type=int)
+    ap.add_argument("--video", metavar="MP4")
+    args = ap.parse_args()
+
+    model, p, xs, us = walk_problem(args.steps, args.length)
+    view = (p.goal[0] / 2, 0, 0.65), 2 + 0.55 * p.goal[0], 125, -10
+    if args.plan:
+        while p.N % args.phases:
+            args.phases -= 1
+        dyn, start = MujocoCPU(model, nthread=args.threads), time.perf_counter()
+        r = HMDDP(dyn, p, Options(phases=args.phases, verbose=True)).solve(xs, us)
+        seconds = time.perf_counter() - start
+        xs = replay(model, p.x0, r.us, r.xs, r.K, dyn.space)
+        print(f"status={r.status} cost={r.cost:.4f} violation={r.max_violation:.1e} "
+              f"terminal={r.terminal_error:.1e} iterations={len(r.history)} time={seconds:.1f}s "
+              f"replay drift={np.abs(dyn.space.diff(xs, r.xs)).max():.1e}")
+        if args.video:
+            save_video(model, xs, args.video, *view, goal=p.goal)
+        return
+    robot = g1(soft=False, timestep=0.002)
+    dt = model.opt.timestep
+    pushes = [(round(t / dt), (-1) ** i * np.r_[args.push, 0]) for i, t in enumerate(args.push_at)]
+    xs, us, times, up = walk(controller(model, p, args.threads), p, robot, pushes)
+    print(f"{'walked' if up else 'FELL after'} {xs[-1, 0] - xs[0, 0]:.3f} m in {len(us) * dt:.2f} s, "
+          f"final pelvis error {np.linalg.norm(xs[-1, :3] - p.goal[:3]):.3f} m, "
+          f"largest torque {(np.abs(us) / robot.actuator_forcerange[:, 1]).max():.0%} of its limit, "
+          f"planning time {1e3 * np.median(times):.0f} ms (median) {1e3 * times.max():.0f} ms (max) for every 20 ms")
+    if args.video:
+        save_video(model, xs, args.video, *view, decorate=push_arrows(xs, pushes, 0.3), goal=p.goal)
+
+
+if __name__ == "__main__":
+    main()

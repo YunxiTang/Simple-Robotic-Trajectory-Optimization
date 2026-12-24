@@ -41,8 +41,7 @@ Each inner iteration:
 4. simulates all phases in one batch, trying the full step first and the smaller
    steps together only if it fails, and
 5. picks a step by cost, penalty and the predicted cost of closing the remaining
-   gaps, `p . g + 0.5 g' Vxx g`, from the value function of the backward pass. This
-   has no weight to tune.
+   gaps, `p . g + 5 g' Vxx g`, from the value function of the backward pass.
 
 If the steps stall, the phases are merged: the solution is simulated from `x0` with
 its feedback gains, which closes all gaps, and the solve continues with one phase.
@@ -54,16 +53,16 @@ make multiple shooting zigzag forever. Merging is off for float32 backends unles
 
 `examples/systems.py`. On the CPU backend all converge to a violation, terminal error
 and complementarity below 1e-6, and `mj_step` with the feedback gains reproduces each
-trajectory to 1e-5 (5e-3 for the trot).
+trajectory to 1e-5.
 
 | System | States, inputs, steps | Task | Cost | Iterations |
 | --- | --- | --- | --- | --- |
-| `acrobot` | 4, 1, 500 | swing up, torque limit | 1.0137 | 237 |
-| `cart_double_pendulum` | 6, 1, 300 | swing up on a short track | 0.7396 | 181 |
+| `acrobot` | 4, 1, 500 | swing up, torque limit | 1.0137 | 201 |
+| `cart_double_pendulum` | 6, 1, 300 | swing up on a short track | 0.7396 | 178 |
 | `arm7` | 14, 7, 200 | reach a point around a ball, torque and joint limits | 0.2158 | 53 |
 | `quadrotor3d` | 12, 4, 300 | fly between pillars and turn 180 degrees | 2.0167 | 186 |
-| `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 38 |
-| `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2392 | 97 |
+| `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 44 |
+| `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2423 | 69 |
 
 The robot is ANYmal C from MuJoCo Menagerie (`examples/assets/anymal_c`, BSD-3-Clause),
 with torque motors, contacts only at the feet and simplified friction, see `anymal()`.
@@ -100,8 +99,39 @@ It also reached the goal with 10 kg of extra trunk mass, or a friction coefficie
 0.35 instead of 0.8, neither known to the planner. The state is assumed to be measured
 perfectly, and the step schedule stays fixed.
 
+For large systems use `MujocoCPU(model, central=False)`: forward differences halve the
+time for the derivatives. `MPC(..., feedback=0.5)` scales the feedback gains between
+plans, which helps when the real contacts differ from the planned ones.
+
 Keep one phase per time step (the default). With 10 phases and a plan every 40 ms the
 robot fell even without a push.
+
+## Humanoid: Unitree G1
+
+```sh
+uv run python -m hm_ddp.examples.humanoid --push 0 20 --video videos/g1_mpc.mp4
+```
+
+G1 has 29 motors, 70 state dimensions and four contact points per foot. It walks 1.75 m
+in 8 steps under MPC, with a 0.4 s window and a new plan every 20 ms. On an 18-core Mac a
+plan takes about 14 ms, but single plans can exceed the 20 ms (24 ms was seen).
+
+- **Sketch.** The timing and footholds are given. The sway of the centre of mass comes
+  from a linear inverted pendulum, and inverse kinematics gives the legs. The optimizer
+  finds the torques, contact forces and the motion of the whole body.
+- **Two models.** The planner uses softened contacts and joint damping. The simulated
+  robot keeps Menagerie's contact stiffness and dry joint friction, at a 2 ms step.
+- **Pushes.** Over a 4-step walk, in 4 directions at 2 times each, the robot recovered
+  from 7 of 8 pushes of 20 N s and from 5 of 8 pushes of 30 N s.
+
+Robustness depends on the settings. With the very soft contacts tried first, or the full
+feedback gains, the robot often fell even without a push. Collisions are limited to feet
+and floor, so the legs and arms could pass through each other.
+
+`--plan` solves the whole motion at once instead. It does not converge yet: after 85 s the
+terminal error was still about 5e-4 and the inner iterations stalled.
+
+The robot is from MuJoCo Menagerie (`examples/assets/unitree_g1`, BSD-3-Clause).
 
 ## Layout
 
@@ -112,9 +142,10 @@ robot fell even without a push.
 | `penalty.py` | The augmented barrier |
 | `statespace.py` | State differences for free and ball joints (rotations) |
 | `problem.py` | Cost and constraints |
-| `riccati.py` | Backward pass, linear rollout and costates, compiled with Numba |
+| `riccati.py` | Backward pass and linear rollout, compiled with Numba |
 | `solver.py` | `HMDDP`, `Options`, `Result` |
 | `mpc.py` | `MPC` |
+| `examples/` | Example systems, ANYmal and G1 walking, video output |
 
 ## Limitations
 
