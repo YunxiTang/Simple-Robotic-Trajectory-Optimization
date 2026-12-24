@@ -21,7 +21,7 @@ from hm_ddp.examples.humanoid import FEET, SOLE, Kinematics, g1, limb_limits
 from hm_ddp.examples.mpc_trot import simulate
 from hm_ddp.examples.systems import bounds
 from hm_ddp.examples.uncertainty import different_robot
-from hm_ddp.examples.video import push_arrows, save_video
+from hm_ddp.examples.video import add_geom, push_arrows, save_video
 from hm_ddp.statespace import StateSpace, quat_log
 
 DATA = Path(__file__).parent / "assets" / "cmu_mocap" / "13_29.bvh"
@@ -276,10 +276,41 @@ def errors(m, xs, target):
     return np.sqrt((joints**2).mean()), np.abs(joints).max(), np.linalg.norm(e[:, :3], axis=1).max()
 
 
-def save(m, xs, target, filename, pushes=(), aside=(0, 1.1, 0)):
-    """Video of the robot, with a translucent green one that shows the fitted poses."""
-    save_video(m, xs, filename, (0, aside[1] / 2, 0.62), 3.2, 180, -8, decorate=push_arrows(xs, pushes, 0.3),
-               goal=target, aside=aside)
+# The skeleton in the videos: chains of recorded joints and their colors
+CHAINS = [(("Hips", "Spine", "Neck", "Neck1", "Head", "HeadEnd"), (0.95, 0.95, 0.95, 1))] + [
+    ((start, *(S + j for j in joints)), color)
+    for S, color in (("Left", (0.15, 0.55, 1, 1)), ("Right", (1, 0.45, 0.1, 1)))
+    for start, joints in (("Neck", ("Arm", "ForeArm", "Hand", "HandIndex1End")),
+                          ("Hips", ("UpLeg", "Leg", "Foot", "ToeBase", "ToeBaseEnd")))]
+
+
+def draw_skeleton(pos, aside=1.15, scale=0.77):
+    """A ``decorate`` function that draws the recorded joints and bones next to the robot."""
+    middle = (np.median(pos["LeftFoot"], 0) + np.median(pos["RightFoot"], 0)) / 2 * [1, 1, 0]
+    capsule, sphere = mujoco.mjtGeom.mjGEOM_CAPSULE, mujoco.mjtGeom.mjGEOM_SPHERE
+
+    def decorate(scene, t):
+        at = {n: (p[min(t, len(p) - 1)] - middle) * scale + [0, aside, 0] for n, p in pos.items()}
+        for chain, color in CHAINS:
+            for a, b in zip(chain, chain[1:]):
+                add_geom(scene, capsule, [0] * 3, [0] * 3, rgba=color)
+                mujoco.mjv_connector(scene.geoms[scene.ngeom - 1], capsule, 0.011, at[a], at[b])
+                add_geom(scene, sphere, [0.024] * 3, at[b], rgba=color)
+        add_geom(scene, sphere, [0.024] * 3, at["Hips"], rgba=CHAINS[0][1])
+
+    return decorate
+
+
+def save(m, xs, clip, filename, recording=DATA, pushes=()):
+    """Video of the robot next to the skeleton of the recorded person, scaled to its size."""
+    pos, _ = Bvh(recording).clip(*CLIPS.get(clip, clip), m.opt.timestep)
+    skeleton, arrows = draw_skeleton(pos), push_arrows(xs, pushes, 0.3)
+
+    def decorate(scene, t):
+        skeleton(scene, t)
+        arrows(scene, t)
+
+    save_video(m, xs, filename, (0, 0.55, 0.62), 3.0, 180, -8, decorate=decorate)
 
 
 def main():
@@ -309,7 +340,7 @@ def main():
     print(f"{'done' if up else 'FELL'}: joints off by {rms:.1f} deg (RMS), {worst:.0f} at most, pelvis by "
           f"{100 * pelvis:.1f} cm at most, planning {1e3 * np.median(times):.0f} ms for every 20 ms")
     if args.video:
-        save(m, x, xs, args.video, pushes)
+        save(m, x, clip, args.video, args.bvh or DATA, pushes)
 
 
 if __name__ == "__main__":

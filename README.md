@@ -14,7 +14,7 @@ predictive control for walking robots.
 | <img src="hm_ddp/docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s | <img src="hm_ddp/docs/gifs/mobile_manipulator.gif" width="270" alt="TidyBot carries a cup to a table"><br>TidyBot carries a cup to a table | <img src="hm_ddp/docs/gifs/g1_squat.gif" width="270" alt="G1 repeats a recorded squat"><br>G1 repeats a recorded squat |
 | <img src="hm_ddp/docs/gifs/g1_reach_down.gif" width="270" alt="G1 repeats a recorded reach to the foot"><br>G1 repeats a recorded reach to the foot | <img src="hm_ddp/docs/gifs/g1_twist.gif" width="270" alt="G1 repeats recorded trunk twists"><br>G1 repeats recorded trunk twists |  |
 
-Green is the goal or the recorded motion, and red arrows are pushes. See the [hm_ddp README](hm_ddp/README.md) for how to run them.
+Green is the goal, red arrows are pushes, and the skeleton is the recorded person. See the [hm_ddp README](hm_ddp/README.md) for how to run them.
 
 ## Layout
 
