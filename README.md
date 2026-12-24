@@ -2,7 +2,7 @@
 
 Trajectory optimization and optimal control for robotic systems. The main part is
 `hm_ddp/`, a constrained multiple-shooting DDP solver in Python on MuJoCo, with model
-predictive control for walking robots. Some MATLAB course material and tools are included.
+predictive control for walking robots. A few MATLAB tools are included.
 
 ## Python examples (`hm_ddp/`)
 
@@ -20,20 +20,10 @@ Green is the goal, red arrows are pushes. See the [hm_ddp README](hm_ddp/README.
 | Folder | Contents |
 | --- | --- |
 | `hm_ddp/` | Unified constrained multiple-shooting DDP on MuJoCo ([README](hm_ddp/README.md)) |
-| `numerical_optimal_control/` | Course material: SLQ-MPC for the pendubot |
 | `tools/` | Standalone scripts: box QP demo, barrier plot, finite-difference check |
 | `third_party/OptimTraj/` | [OptimTraj](https://github.com/MatthewPeterKelly/OptimTraj) by Matthew P. Kelly (MIT) |
 | `third_party/sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation |
 
 The MATLAB solvers that `hm_ddp/` replaces (`ddp/`: basic, augmented Lagrangian and
-relaxed barrier DDP) were removed. They are still in the git history:
-`git checkout 28c68c4 -- ddp`.
-
-## Running the MATLAB example
-
-Make its folder MATLAB's **current folder**, then run the script:
-
-```matlab
-cd numerical_optimal_control/MPC_SLQ/Pendubot
-MAIN_TEST
-```
+relaxed barrier DDP) and the course material (`numerical_optimal_control/`) were removed.
+They are still in the git history, for example `git checkout 28c68c4 -- ddp`.
