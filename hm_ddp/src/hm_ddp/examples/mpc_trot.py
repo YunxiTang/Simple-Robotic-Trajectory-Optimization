@@ -24,6 +24,7 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
     """Run the controller on ``plant``, which may differ from the planning model.
 
     ``pushes`` holds (step, impulse): a change of trunk momentum in N s, world frame.
+    A controller with a method ``finished(t)`` can end the simulation early.
     ``limit`` is the torque limit and ``fallen`` the trunk height that counts as a fall.
     Returns states and controls at the planning step, planning times, and whether the
     trunk stayed up.
@@ -41,7 +42,10 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
         return np.clip(us[i] + K[i] @ dyn.space.diff(x, xs[i]), -limit, limit)
 
     plan = following = (0, controller.plan(0, x))
+    finished = getattr(controller, "finished", lambda t: False)
     for t in range(p.N + extra_steps):
+        if finished(t):
+            break
         for step, impulse in pushes:
             if step == t:
                 d.qvel[:3] += np.asarray(impulse) / mass

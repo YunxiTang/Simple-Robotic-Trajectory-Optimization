@@ -17,6 +17,7 @@ import numpy as np
 
 from hm_ddp import HMDDP, MPC, MujocoCPU, Options, Problem
 from hm_ddp.examples.mpc_trot import simulate
+from hm_ddp.examples.stepping import Gait, Stepper, StepMPC
 from hm_ddp.examples.systems import bounds, replay
 from hm_ddp.examples.video import push_arrows, save_video
 from hm_ddp.statespace import StateSpace, quat_log, quat_mul
@@ -162,9 +163,14 @@ def walk_problem(steps=6, length=0.25, height=0.74, model=None):
     return m, p, xs, np.tile(hold, (N, 1))
 
 
-def controller(model, p, threads=None):
+def controller(model, p, threads=None, steps=None, length=0.25):
+    """MPC for the walk. With ``steps``, the footholds adapt to the measured state;
+    otherwise it follows the fixed sketch in ``p``."""
     dyn = MujocoCPU(model, nthread=threads, central=False)
-    return MPC(dyn, p, horizon=40, tau=0.1, feedback=0.5)
+    mpc = MPC(dyn, p, horizon=40, tau=0.1, feedback=0.5)
+    if steps is None:
+        return mpc
+    return StepMPC(mpc, Stepper(model, p.x0, steps, SOLE, gait=Gait(length=length)))
 
 
 def walk(c, p, robot, pushes=(), **kwargs):
@@ -177,6 +183,7 @@ def main():
     ap.add_argument("--plan", action="store_true", help="solve the whole motion once instead of MPC")
     ap.add_argument("--steps", type=int, default=8)
     ap.add_argument("--length", type=float, default=0.25, help="distance between footholds [m]")
+    ap.add_argument("--fixed", action="store_true", help="keep the planned footholds")
     ap.add_argument("--push", type=float, nargs=2, metavar=("X", "Y"), default=(0, 20), help="N s")
     ap.add_argument("--push-at", type=float, nargs="*", default=(1.6, 3.4), help="seconds; the direction alternates")
     ap.add_argument("--phases", type=int, default=50, help="for --plan")
@@ -202,7 +209,8 @@ def main():
     robot = g1(soft=False, timestep=0.002)
     dt = model.opt.timestep
     pushes = [(round(t / dt), (-1) ** i * np.r_[args.push, 0]) for i, t in enumerate(args.push_at)]
-    xs, us, times, up = walk(controller(model, p, args.threads), p, robot, pushes)
+    c = controller(model, p, args.threads, None if args.fixed else args.steps, args.length)
+    xs, us, times, up = walk(c, p, robot, pushes, extra_steps=60 if args.fixed else 800)
     print(f"{'walked' if up else 'FELL after'} {xs[-1, 0] - xs[0, 0]:.3f} m in {len(us) * dt:.2f} s, "
           f"final pelvis error {np.linalg.norm(xs[-1, :3] - p.goal[:3]):.3f} m, "
           f"largest torque {(np.abs(us) / robot.actuator_forcerange[:, 1]).max():.0%} of its limit, "

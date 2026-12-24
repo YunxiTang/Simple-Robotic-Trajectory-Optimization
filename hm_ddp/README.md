@@ -109,20 +109,32 @@ robot fell even without a push.
 ## Humanoid: Unitree G1
 
 ```sh
-uv run python -m hm_ddp.examples.humanoid --push 0 20 --video videos/g1_mpc.mp4
+uv run python -m hm_ddp.examples.humanoid --push 0 40 --video videos/g1_mpc.mp4
 ```
 
 G1 has 29 motors, 70 state dimensions and four contact points per foot. It walks 1.75 m
 in 8 steps under MPC, with a 0.4 s window and a new plan every 20 ms. On an 18-core Mac a
-plan takes about 14 ms, but single plans can exceed the 20 ms (24 ms was seen).
+plan takes about 16 ms, but single plans can exceed the 20 ms (27 ms was seen). The
+simulation does not penalize late plans.
 
-- **Sketch.** The timing and footholds are given. The sway of the centre of mass comes
+- **Footholds.** At every plan, the linear inverted pendulum predicts where the capture
+  point will be when the swing foot lands, and the foothold moves to match it. If the
+  robot ends up off balance or away from the goal, it adds steps. Step times are fixed.
+  `--fixed` keeps the planned footholds instead. The code is in `examples/stepping.py`.
+- **Sketch.** The first timing and footholds are given. The sway of the centre of mass comes
   from a linear inverted pendulum, and inverse kinematics gives the legs. The optimizer
   finds the torques, contact forces and the motion of the whole body.
 - **Two models.** The planner uses softened contacts and joint damping. The simulated
   robot keeps Menagerie's contact stiffness and dry joint friction, at a 2 ms step.
-- **Pushes.** Over a 4-step walk, in 4 directions at 2 times each, the robot recovered
-  from 7 of 8 pushes of 20 N s and from 5 of 8 pushes of 30 N s.
+- **Pushes.** Over a 4-step walk, with 8 directions and 4 times, 16 pushes per size:
+
+  | Push | Fixed footholds | Adaptive footholds |
+  | --- | --- | --- |
+  | 40 N s | 4 of 16 stay up | 15 of 16 stay up |
+  | 55 N s | 0 of 16 | 13 of 16 |
+
+  Most recovered runs end within 1 cm of the goal, but the hardest pushes can take 15
+  extra steps or more; a few runs were still stepping when the test ended at 8 s.
 
 Robustness depends on the settings. With the very soft contacts tried first, or the full
 feedback gains, the robot often fell even without a push. Collisions are limited to feet
@@ -161,7 +173,8 @@ The robot is from MuJoCo Menagerie (`examples/assets/unitree_g1`, BSD-3-Clause).
   host at every step, and the backward pass runs on the CPU.
 - With contacts, solutions depend on the options more than usual: different phase counts
   end in slightly different local optima.
-- The solver does not choose which feet step or when; the trot follows a given schedule.
+- The solver does not choose which feet step or when; the trot follows a given
+  schedule. For G1, a separate rule moves the footholds, and the step times stay fixed.
 - A single plan is not a controller: with only the feedback gains of `quadruped_trot`, a
   5 N s push makes the robot fall or stray. Use `MPC` for that.
 - Loaded feet creep about 13 to 15 cm in total over the 1.2 m trot, because MuJoCo's

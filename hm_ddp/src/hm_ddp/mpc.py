@@ -34,11 +34,18 @@ class MPC:
                                tau0=tau, merge=False)
         self.t = self.xs = self.us = None
 
-    def plan(self, t: int, x: np.ndarray):
-        """Plan from state ``x`` at step ``t``. Returns states, controls and gains."""
+    def plan(self, t: int, x: np.ndarray, xref: np.ndarray | None = None,
+             uref: np.ndarray | None = None):
+        """Plan from state ``x`` at step ``t``. Returns states, controls and gains.
+
+        ``xref`` (horizon + 1, nx) and ``uref`` (horizon, nu) replace the references of the
+        long problem.
+        """
         nodes = t + np.arange(self.horizon + 1)
-        xref = self.xref[np.minimum(nodes, len(self.xref) - 1)]
-        uref = self.uref[np.minimum(nodes[:-1], len(self.uref) - 1)]
+        if xref is None:
+            xref = self.xref[np.minimum(nodes, len(self.xref) - 1)]
+        if uref is None:
+            uref = self.uref[np.minimum(nodes[:-1], len(self.uref) - 1)]
         if self.xs is None:
             xs, us = xref.copy(), uref.copy()
         else:
