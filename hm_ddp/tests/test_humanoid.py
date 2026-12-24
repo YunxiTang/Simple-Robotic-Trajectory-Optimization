@@ -1,3 +1,4 @@
+import mujoco
 import numpy as np
 import pytest
 
@@ -77,3 +78,59 @@ def test_adapted_footholds_recover_from_a_push_that_fells_the_fixed_ones(setup):
     xs, _, _, up = humanoid.walk(c, p, robot, pushes, extra_steps=700)
     assert up and c.finished(len(xs))
     assert np.linalg.norm(xs[-1, :2] - p.goal[:2]) < 0.1
+
+
+def test_limb_distances(setup):
+    model, p, xs, _ = setup
+    apart = humanoid.limb_distances(model)
+    assert apart(xs).min() > 0.05  # the sketch keeps the limbs apart
+    x = np.tile(p.x0, (20, 1))
+    x[:, 7:36] += np.random.default_rng(0).normal(0, 0.3, (20, 29))
+    J = apart.jac(x)
+    assert not J[..., :6].any() and not J[..., model.nv :].any()
+    for j in range(29):
+        d = np.zeros(model.nq + model.nv)
+        d[7 + j] = 1e-6
+        np.testing.assert_allclose(J[..., 6 + j], (apart(x + d) - apart(x - d)) / 2e-6, atol=1e-6)
+    # the same distance from MuJoCo's kinematics, between the shins
+    data = mujoco.MjData(model)
+    data.qpos[:] = x[0, : model.nq]
+    mujoco.mj_kinematics(model, data)
+    u, line = np.linspace(0, 1, 401)[:, None], []
+    for side in ("left", "right"):
+        b = data.body(f"{side}_knee_link")
+        ends = b.xpos + np.array([[0.01, 0, 0], [0, 0, -0.29]]) @ b.xmat.reshape(3, 3).T
+        line.append(ends[0] + (ends[1] - ends[0]) * u)
+    gap = np.linalg.norm(line[0][:, None] - line[1][None], axis=-1).min() - 0.09
+    assert abs(apart(x)[0, apart.pairs.index(("left shin", "right shin"))] - gap) < 1e-5
+
+
+def test_limbs_collide_on_the_simulated_robot(setup):
+    _, p, _, _ = setup
+    robot = humanoid.g1(soft=False, timestep=0.002)
+    data = mujoco.MjData(robot)
+
+    def limb_contacts(q):
+        data.qpos[:] = q
+        mujoco.mj_forward(robot, data)
+        return sum(0 not in robot.geom_bodyid[c.geom] for c in data.contact)
+
+    q = p.x0[: robot.nq].copy()
+    assert limb_contacts(q) == 0
+    q[8] -= 0.4  # left hip roll, towards the right leg
+    assert limb_contacts(q) > 0
+
+
+def test_limb_constraint_has_no_effect_when_the_limbs_are_far_apart(setup):
+    model, p, xs, us = setup
+    torque_limits = 2 * model.nu
+    assert not p.path_jac(xs[:-1], us)[0][:, torque_limits:].any()
+    x = np.tile(p.x0, (30, 1))
+    x[:, 8] -= np.linspace(0, 0.4, 30)  # left hip roll, towards the right leg
+    c, J = p.path(x, us[:30])[:, torque_limits:], p.path_jac(x, us[:30])[0][:, torque_limits:, 7]
+    apart = humanoid.limb_distances(model)(x)
+    np.testing.assert_array_equal(c > 0, apart < 0.02)
+    assert (c > 0).any()
+    d = np.eye(model.nq + model.nv)[8] * 1e-6
+    slope = (p.path(x + d, us[:30]) - p.path(x - d, us[:30]))[:, torque_limits:] / 2e-6
+    np.testing.assert_allclose(J, slope, atol=1e-2)

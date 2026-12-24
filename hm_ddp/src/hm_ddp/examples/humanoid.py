@@ -16,6 +16,7 @@ import mujoco
 import numpy as np
 
 from hm_ddp import HMDDP, MPC, MujocoCPU, Options, Problem
+from hm_ddp.examples.limbs import LimbDistances
 from hm_ddp.examples.mpc_trot import simulate
 from hm_ddp.examples.stepping import Gait, Stepper, StepMPC
 from hm_ddp.examples.systems import bounds, replay
@@ -28,11 +29,20 @@ SOLE = 0.035  # x of the middle of the four contact points, in the foot frame
 KNEE_BEND = 0.5  # rad, in the initial guess for the inverse kinematics
 
 
-def g1(soft=True, timestep=0.01):
-    """G1 with torque motors on a floor, with contacts only at the feet.
+def limb_of(body):
+    """0 and 1: left and right leg, 2 and 3: left and right forearm, None: anything else."""
+    side = int(body.startswith("right"))
+    if any(k in body for k in ("hip", "knee", "ankle")):
+        return side
+    return 2 + side if any(k in body for k in ("elbow", "wrist")) else None
 
-    ``soft`` makes the contact force build up over 3 mm and replaces the dry
-    friction of the joints by damping, so that the planner sees smooth dynamics.
+
+def g1(soft=True, timestep=0.01):
+    """G1 with torque motors on a floor.
+
+    ``soft`` is the planning model: the contact force builds up over 3 mm, damping
+    replaces the dry friction of the joints, and only the feet have contacts. In the
+    other model, the simulated robot, the legs and forearms can also hit each other.
     """
     spec = mujoco.MjSpec.from_file(str(G1))
     spec.option.timestep = timestep
@@ -43,6 +53,15 @@ def g1(soft=True, timestep=0.01):
             g.contype = 1
             if soft:
                 g.solimp[:3] = [0.3, 0.95, 0.003]
+        elif not soft and g.classname.name == "collision":
+            limb = limb_of(g.parent.name)
+            if limb is not None:  # one bit per limb: no contacts within a limb
+                g.contype, g.conaffinity = 2 << limb, (0b11110 & ~(2 << limb))
+    if not soft:
+        for limb, side in enumerate(("left", "right")):  # the sole, for contacts with the other leg
+            spec.body(f"{side}_ankle_roll_link").add_geom(
+                type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.095, 0.033, 0.012], pos=[0.035, 0, -0.022], mass=0,
+                contype=2 << limb, conaffinity=0b11110 & ~(2 << limb), group=3)
     if soft:
         for j in spec.joints:
             if j.type == mujoco.mjtJoint.mjJNT_HINGE:
@@ -56,6 +75,22 @@ def g1(soft=True, timestep=0.01):
     spec.add_texture(type=mujoco.mjtTexture.mjTEXTURE_SKYBOX, width=64, height=384,
                      builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT, rgb1=[.95, .97, 1], rgb2=[.6, .72, .85])
     return spec.compile()
+
+
+def limb_distances(model):
+    """Distances between the legs, and between each forearm or hand and its thigh."""
+    capsules = {}
+    for s in ("left", "right"):
+        capsules |= {
+            f"{s} thigh": (f"{s}_hip_yaw_link", (0, 0, -0.03), (-0.07, 0, -0.18), 0.055),
+            f"{s} shin": (f"{s}_knee_link", (0.01, 0, 0), (0, 0, -0.29), 0.045),
+            f"{s} foot": (f"{s}_ankle_roll_link", (-0.03, 0, -0.01), (0.105, 0, -0.01), 0.038),
+            f"{s} forearm": (f"{s}_elbow_link", (0, 0, -0.005), (0.18, 0, -0.01), 0.04),
+            f"{s} hand": (f"{s}_wrist_yaw_link", (0, 0, 0), (0.13, 0, 0), 0.04)}
+    leg = ("thigh", "shin", "foot")
+    pairs = [(f"left {a}", f"right {b}") for a in leg for b in leg]
+    pairs += [(f"{s} {a}", f"{s} thigh") for s in ("left", "right") for a in ("forearm", "hand")]
+    return LimbDistances(model, capsules, pairs)
 
 
 class Kinematics:
@@ -134,8 +169,12 @@ def walk_sketch(feet, dt, steps, length, swing=0.4, both=0.12, start=0.5, lift=0
     return pos, zmp
 
 
-def walk_problem(steps=6, length=0.25, height=0.74, model=None):
-    """G1 takes ``steps`` steps, the last one to close the stance, and stands still."""
+def walk_problem(steps=6, length=0.25, height=0.74, model=None, clearance=0.02, stiffness=100.0):
+    """G1 takes ``steps`` steps, the last one to close the stance, and stands still.
+
+    The limbs keep ``clearance`` [m] from each other. ``stiffness`` scales this constraint
+    against the torque limits [N m]; None leaves it out.
+    """
     m = model or g1()
     kin, dt = Kinematics(m), m.opt.timestep
     q = m.key_qpos[0].copy()
@@ -157,7 +196,22 @@ def walk_problem(steps=6, length=0.25, height=0.74, model=None):
     N, limit = len(xs) - 1, m.actuator_forcerange[:, 1]
     joints = np.r_[[2.0] * 12, [2.0] * 3, [0.5] * 14]
     w = np.r_[[20] * 6, joints, [.02] * m.nv]
-    path, jac = bounds(limit, 2 * m.nv)
+    limbs = {}
+    if stiffness is not None:
+        apart, fade = limb_distances(m), 0.04
+
+        # The barrier pushes even far from its limit, which would hold the arms away from
+        # the body. Bending the constraint flat over ``fade`` [m] ends its effect there.
+        def limit_distance(x):
+            d = np.minimum(apart(x) - clearance, fade)
+            return -stiffness * np.where(d > 0, d - d**2 / (2 * fade), d)
+
+        def limit_distance_jac(x):
+            d = np.minimum(apart(x) - clearance, fade)
+            return -stiffness * (1 - np.maximum(d, 0) / fade)[..., None] * apart.jac(x)
+
+        limbs = dict(extra=limit_distance, extra_jac=limit_distance_jac)
+    path, jac = bounds(limit, 2 * m.nv, **limbs)
     p = Problem(x0, xs, N, Q=np.diag(w), R=np.diag(1e-4 * (88 / limit) ** 2), path=path, path_jac=jac, uref=hold,
                 Qf=np.diag(np.r_[[20] * 6, joints, [1] * m.nv]), terminal_idx=(0, 1, 2, 3, 4, 5))
     return m, p, xs, np.tile(hold, (N, 1))

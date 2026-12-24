@@ -115,16 +115,21 @@ uv run python -m hm_ddp.examples.humanoid --push 0 40 --video videos/g1_mpc.mp4
 
 G1 has 29 motors, 70 state dimensions and four contact points per foot. It walks 1.75 m
 in 8 steps under MPC, with a 0.4 s window and a new plan every 20 ms. On an 18-core Mac a
-plan takes about 13 ms. The simulation uses the measured planning times: the robot follows
-the old plan until the new one is ready. With nothing else running, no plan was late in 16
-walks with 40 N s pushes (about 4000 plans), and 14 of 3522 with 55 N s. A busy computer
-makes plans late, and that matters: with 40 N s pushes and every plan taking 30 ms, 10 of 16
-walks stay up, and with 40 ms 5 of 16.
+plan takes about 14 ms. The simulation uses the measured planning times: the robot follows
+the old plan until the new one is ready. With nothing else running, 9 of 8401 plans were
+late in the 32 walks with pushes below. A busy computer makes plans late, and that matters:
+in a test before self-collision was added, with 40 N s pushes, 10 of 16 walks stayed up
+when every plan took 30 ms, and 5 of 16 at 40 ms.
 
 - **Footholds.** At every plan, the linear inverted pendulum predicts where the capture
   point will be when the swing foot lands, and the foothold moves to match it. If the
   robot ends up off balance or away from the goal, it adds steps. Step times are fixed.
   `--fixed` keeps the planned footholds instead. The code is in `examples/stepping.py`.
+- **Self-collision.** On the simulated robot, the legs and forearms collide with each other.
+  The planner keeps 2 cm between the two legs, and between each forearm or hand and the
+  thigh on its side, using capsules (`examples/limbs.py`). The constraint has no effect
+  beyond 6 cm. In the walks below, limbs still pressed into each other by more than 3 mm
+  in 4 of 32, by up to 11 mm; without the constraint it was 8 of 32 and 28 mm. Contacts between the arms and the trunk are not modelled.
 - **Sketch.** The first timing and footholds are given. The sway of the centre of mass comes
   from a linear inverted pendulum, and inverse kinematics gives the legs. The optimizer
   finds the torques, contact forces and the motion of the whole body.
@@ -134,16 +139,16 @@ walks stay up, and with 40 ms 5 of 16.
 
   | Push | Fixed footholds | Adaptive footholds |
   | --- | --- | --- |
-  | 40 N s | 4 of 16 stay up | 15 of 16 stay up |
+  | 40 N s | 4 of 16 stay up | 14 of 16 stay up |
   | 55 N s | 0 of 16 | 11 of 16 |
 
-  55 N s is about the limit: small numerical changes gave 9 to 13 of 16. Most recovered
-  runs end within 1 cm of the goal, but the hardest pushes can take 15
-  extra steps or more; a few runs were still stepping when the test ended at 8 s.
+  The fixed footholds were tested without self-collision and without late plans.
+  55 N s is about the limit: small numerical changes gave 9 to 13 of 16. Of the 25
+  recovered walks, 22 stopped within 2 cm of the goal; the other 3 were still stepping
+  when the test ended at 8 s.
 
 Robustness depends on the settings. With the very soft contacts tried first, or the full
-feedback gains, the robot often fell even without a push. Collisions are limited to feet
-and floor, so the legs and arms could pass through each other.
+feedback gains, the robot often fell even without a push.
 
 `--plan` solves the whole motion at once instead. It does not converge yet: after 85 s the
 terminal error was still about 5e-4 and the inner iterations stalled.
