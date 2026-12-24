@@ -170,6 +170,23 @@ def walk_sketch(feet, dt, steps, length, swing=0.4, both=0.12, start=0.5, lift=0
     return pos, zmp
 
 
+def limb_limits(m, clearance=0.02, stiffness=100.0, fade=0.04):
+    """The extra constraints for ``bounds`` that keep the limbs ``clearance`` [m] apart."""
+    apart = limb_distances(m)
+
+    # The barrier pushes even far from its limit, which would hold the arms away from
+    # the body. Bending the constraint flat over ``fade`` [m] ends its effect there.
+    def limit_distance(x):
+        d = np.minimum(apart(x) - clearance, fade)
+        return -stiffness * np.where(d > 0, d - d**2 / (2 * fade), d)
+
+    def limit_distance_jac(x):
+        d = np.minimum(apart(x) - clearance, fade)
+        return -stiffness * (1 - np.maximum(d, 0) / fade)[..., None] * apart.jac(x)
+
+    return dict(extra=limit_distance, extra_jac=limit_distance_jac)
+
+
 def walk_problem(steps=6, length=0.25, height=0.74, model=None, clearance=0.02, stiffness=100.0):
     """G1 takes ``steps`` steps, the last one to close the stance, and stands still.
 
@@ -197,21 +214,7 @@ def walk_problem(steps=6, length=0.25, height=0.74, model=None, clearance=0.02, 
     N, limit = len(xs) - 1, m.actuator_forcerange[:, 1]
     joints = np.r_[[2.0] * 12, [2.0] * 3, [0.5] * 14]
     w = np.r_[[20] * 6, joints, [.02] * m.nv]
-    limbs = {}
-    if stiffness is not None:
-        apart, fade = limb_distances(m), 0.04
-
-        # The barrier pushes even far from its limit, which would hold the arms away from
-        # the body. Bending the constraint flat over ``fade`` [m] ends its effect there.
-        def limit_distance(x):
-            d = np.minimum(apart(x) - clearance, fade)
-            return -stiffness * np.where(d > 0, d - d**2 / (2 * fade), d)
-
-        def limit_distance_jac(x):
-            d = np.minimum(apart(x) - clearance, fade)
-            return -stiffness * (1 - np.maximum(d, 0) / fade)[..., None] * apart.jac(x)
-
-        limbs = dict(extra=limit_distance, extra_jac=limit_distance_jac)
+    limbs = limb_limits(m, clearance, stiffness) if stiffness is not None else {}
     path, jac = bounds(limit, 2 * m.nv, **limbs)
     p = Problem(x0, xs, N, Q=np.diag(w), R=np.diag(1e-4 * (88 / limit) ** 2), path=path, path_jac=jac, uref=hold,
                 Qf=np.diag(np.r_[[20] * 6, joints, [1] * m.nv]), terminal_idx=(0, 1, 2, 3, 4, 5))

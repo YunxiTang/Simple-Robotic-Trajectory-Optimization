@@ -9,9 +9,10 @@ and relaxed-barrier stages are replaced by one penalty and one outer loop.
 | <img src="docs/gifs/acrobot.gif" width="270" alt="Acrobot swing-up"><br>Acrobot swing-up | <img src="docs/gifs/cart_double_pendulum.gif" width="270" alt="Double pendulum on a cart"><br>Double pendulum on a cart | <img src="docs/gifs/planar_quadrotor.gif" width="270" alt="Planar quadrotor"><br>Planar quadrotor |
 | <img src="docs/gifs/quadrotor3d.gif" width="270" alt="3D quadrotor between pillars"><br>3D quadrotor between pillars | <img src="docs/gifs/arm7.gif" width="270" alt="7-joint arm around a ball"><br>7-joint arm around a ball | <img src="docs/gifs/quadruped.gif" width="270" alt="ANYmal stands up and twists"><br>ANYmal stands up and twists |
 | <img src="docs/gifs/quadruped_trot.gif" width="270" alt="ANYmal trots, one long plan"><br>ANYmal trots, one long plan | <img src="docs/gifs/mpc_trot.gif" width="270" alt="ANYmal under MPC, pushed with 40 N s"><br>ANYmal under MPC, pushed with 40 N s | <img src="docs/gifs/g1_mpc.gif" width="270" alt="Unitree G1 under MPC, pushed with 40 N s"><br>Unitree G1 under MPC, pushed with 40 N s |
-| <img src="docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s | <img src="docs/gifs/mobile_manipulator.gif" width="270" alt="TidyBot carries a cup to a table"><br>TidyBot carries a cup to a table |  |
+| <img src="docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s | <img src="docs/gifs/mobile_manipulator.gif" width="270" alt="TidyBot carries a cup to a table"><br>TidyBot carries a cup to a table | <img src="docs/gifs/g1_squat.gif" width="270" alt="G1 repeats a recorded squat"><br>G1 repeats a recorded squat |
+| <img src="docs/gifs/g1_reach_down.gif" width="270" alt="G1 repeats a recorded reach to the foot"><br>G1 repeats a recorded reach to the foot | <img src="docs/gifs/g1_twist.gif" width="270" alt="G1 repeats recorded trunk twists"><br>G1 repeats recorded trunk twists |  |
 
-Green is the goal, red arrows are pushes. The full videos are in `videos/`.
+Green is the goal, red arrows are pushes, and orange is the recorded person. The full videos are in `videos/`.
 
 ## Setup and run
 
@@ -71,7 +72,7 @@ trajectory to 1e-5.
 | `arm7` | 14, 7, 200 | reach a point around a ball, torque and joint limits | 0.2158 | 53 |
 | `quadrotor3d` | 12, 4, 300 | fly between pillars and turn 180 degrees | 2.0167 | 186 |
 | `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 42 |
-| `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2423 | 69 |
+| `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2423 | 83 |
 | `mobile_manipulator` | 20, 10, 300 | TidyBot carries a cup to another table | 0.3316 | 240 |
 
 The four-legged robot is ANYmal C from MuJoCo Menagerie (`examples/assets/anymal_c`, BSD-3-Clause),
@@ -211,6 +212,43 @@ terminal error was still about 5e-4 and the inner iterations stalled.
 
 The robot is from MuJoCo Menagerie (`examples/assets/unitree_g1`, BSD-3-Clause).
 
+## Motion retargeting: G1 repeats a recorded human motion
+
+```sh
+uv run python -m hm_ddp.examples.retarget squat --video videos/g1_squat.mp4
+uv run python -m hm_ddp.examples.retarget reach_down --push 0 20
+uv run python -m hm_ddp.examples.retarget --bvh other.bvh --from 2 --to 5
+```
+
+The clips `squat`, `reach_down` and `twist` come from one recording of the CMU motion capture
+database (`examples/assets/cmu_mocap`, free to use). The code is in `examples/retarget.py`:
+
+1. **Fit.** Inverse kinematics matches G1 to the person frame by frame: the directions of the
+   trunk, pelvis and arms, the height of the hips scaled to G1, both feet in place, and the
+   centre of mass over the feet. It ignores forces. Clips are eased in and out of rest.
+2. **Plan.** MPC on the planning model gives a first valid motion, and the solver improves the
+   whole motion at once, within the torque, joint and self-collision limits. It relies on 80 %
+   of the friction.
+3. **Perform.** The simulated robot, with stiffer contacts and dry joint friction, follows the
+   plan with MPC in real time. A plan takes about 14 ms and is renewed every 20 ms.
+
+| Clip | Length | Cost, first to final | Planning | Joint error to the fit (RMS), robot | with pushes of 10 to 20 N s |
+| --- | --- | --- | --- | --- | --- |
+| `squat` | 3.9 s | 0.225 to 0.222 | 16 s | 1.0 deg | 1.0 to 1.6 deg |
+| `reach_down` | 3.4 s | 0.623 to 0.410 | 51 s | 1.8 deg | 1.9 to 3.8 deg |
+| `twist` | 4.3 s | 0.247 to 0.160 | 40 s | 1.0 deg | 1.1 to 3.7 deg |
+
+The robot stayed up in all 12 runs: each clip without a push, and with one push of 10 or 20 N s
+sideways or 10 N s forward. The planning times are for three clips planned at once.
+
+- Both feet must stay on the floor. Steps, jumps and walking recordings are not supported.
+- The fit matches directions, not places, so hands do not reach the same points as the person's:
+  in `reach_down`, G1's hand stops 16 cm above the floor.
+- With contacts the solver rarely meets its strict stopping test. Planning stops once the motion
+  is valid and a round lowers the cost by less than 1 %, so the plan is not a proven optimum.
+- Results are sensitive to the settings. With 60 % of the friction, or without easing the clips
+  in and out of rest, `reach_down` needed an extra step or got no valid plan.
+
 ## Layout
 
 | File | Contents |
@@ -223,7 +261,7 @@ The robot is from MuJoCo Menagerie (`examples/assets/unitree_g1`, BSD-3-Clause).
 | `riccati.py` | Backward pass and linear rollout, compiled with Numba |
 | `solver.py` | `HMDDP`, `Options`, `Result` |
 | `mpc.py` | `MPC` |
-| `examples/` | Example systems, ANYmal and G1 walking, a mobile manipulator, sensor noise and model errors, video output |
+| `examples/` | Example systems, ANYmal and G1 walking, motion retargeting, a mobile manipulator, sensor noise and model errors, video output |
 
 ## Limitations
 

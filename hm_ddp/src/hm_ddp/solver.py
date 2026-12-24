@@ -225,6 +225,9 @@ class HMDDP:
                 x_starts = self.dyn.space.integrate(
                     xs[self.starts], alphas[:, None, None] * dx[self.starts]
                 )
+                # Exactly x0: rounding the quaternion again would change a long unstable
+                # motion completely, so that the result could not be simulated again.
+                x_starts[:, 0] = xs[0]
                 X, U, G = self._simulate(x_starts, xs, us, k, K, alphas)
                 with np.errstate(all="ignore"):
                     Js = self._objective(X, U, pen)
