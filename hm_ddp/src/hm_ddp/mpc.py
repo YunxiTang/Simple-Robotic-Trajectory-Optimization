@@ -14,7 +14,8 @@ class MPC:
 
     ``problem.xf`` must be a trajectory; after its end the last state is repeated.
     Each plan starts from the previous one, shifted in time, and takes only
-    ``iterations`` DDP steps. The guess does not have to start at the measured state:
+    ``iterations`` DDP steps. If even 1/8 of a step does not help, the shifted plan is
+    kept, which bounds the planning time. The guess does not have to start at the measured state:
     the difference is a gap at the first node, which the step closes. The terminal
     equality of the long problem is dropped, and ``Qf`` is applied to the end of the
     window.
@@ -31,7 +32,7 @@ class MPC:
         self.xref = problem.xf
         self.uref = np.broadcast_to(problem.uref, (problem.N, dyn.nu))
         self.options = Options(phases=phases or horizon, max_outer=1, max_inner=iterations,
-                               tau0=tau, merge=False)
+                               tau0=tau, merge=False, n_alphas=4)
         self.t = self.xs = self.us = None
 
     def plan(self, t: int, x: np.ndarray, xref: np.ndarray | None = None,

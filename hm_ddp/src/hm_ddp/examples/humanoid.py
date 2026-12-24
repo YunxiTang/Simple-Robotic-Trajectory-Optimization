@@ -210,7 +210,8 @@ def main():
     dt = model.opt.timestep
     pushes = [(round(t / dt), (-1) ** i * np.r_[args.push, 0]) for i, t in enumerate(args.push_at)]
     c = controller(model, p, args.threads, None if args.fixed else args.steps, args.length)
-    xs, us, times, up = walk(c, p, robot, pushes, extra_steps=60 if args.fixed else 800)
+    xs, us, times, up = walk(c, p, robot, pushes, extra_steps=60 if args.fixed else 800,
+                            latency="measured")
     print(f"{'walked' if up else 'FELL after'} {xs[-1, 0] - xs[0, 0]:.3f} m in {len(us) * dt:.2f} s, "
           f"final pelvis error {np.linalg.norm(xs[-1, :3] - p.goal[:3]):.3f} m, "
           f"largest torque {(np.abs(us) / robot.actuator_forcerange[:, 1]).max():.0%} of its limit, "

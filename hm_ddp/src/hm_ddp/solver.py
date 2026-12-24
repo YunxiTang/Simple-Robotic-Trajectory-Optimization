@@ -167,7 +167,7 @@ class HMDDP:
     @staticmethod
     def _gap_cost(g, p, V):
         """Linear and quadratic terms (p . g, g' V g) of the gaps at the phase starts."""
-        return (g * p).sum((-1, -2)), np.einsum("...ti,tij,...tj->...", g, V, g)
+        return (g * p).sum((-1, -2)), (g * (V @ g[..., None])[..., 0]).sum((-1, -2))
 
     # ---- DDP ------------------------------------------------------------
     def _minimize(self, xs, us, gaps, AB, pen, tol):
@@ -217,8 +217,11 @@ class HMDDP:
             m0 = J + linear + 0.5 * o.gap_factor * quad
             slope_merit = min(slope - linear - o.gap_factor * quad, 0.0)
             noise = self.noise * (1 + abs(m0))
-            # the full step usually passes, so only try the others when it does not
-            for alphas in (self.alphas[:1], self.alphas[1:]):
+            # the full step usually passes, and tiny steps are rarely needed, so only
+            # simulate them when the larger ones fail
+            for alphas in np.split(self.alphas, [1, 4]):
+                if not len(alphas):
+                    break
                 x_starts = self.dyn.space.integrate(
                     xs[self.starts], alphas[:, None, None] * dx[self.starts]
                 )

@@ -24,49 +24,87 @@ def smooth(s):
 
 
 @njit(cache=True)
-def _rotation(axis, angle):
+def _turn(R, axis, angle):
+    """``R`` times the rotation about ``axis``, in place."""
     x, y, z = axis
-    K = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
-    return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * (K @ K)
+    s, c = np.sin(angle), np.cos(angle)
+    d = 1 - c
+    for i in range(3):
+        a, b, e = R[i, 0], R[i, 1], R[i, 2]
+        R[i, 0] = a * (c + d * x * x) + b * (d * x * y + s * z) + e * (d * x * z - s * y)
+        R[i, 1] = a * (d * x * y - s * z) + b * (c + d * y * y) + e * (d * y * z + s * x)
+        R[i, 2] = a * (d * x * z + s * y) + b * (d * y * z - s * x) + e * (c + d * z * z)
 
 
 @njit(cache=True)
 def _forward(pos, rot, axis, tip, q):
     """Foot position and rotation, joint origins and axes for the angles ``q`` (6)."""
-    p, R = np.zeros(3), np.eye(3)
+    p, R, S = np.zeros(3), np.eye(3), np.empty((3, 3))
     origin, direction = np.empty((6, 3)), np.empty((6, 3))
     for j in range(6):
-        p = p + R @ pos[j]
-        R = R @ rot[j]
-        origin[j], direction[j] = p, R @ axis[j]
-        R = R @ _rotation(axis[j], q[j])
-    return p + R @ tip, R, origin, direction
+        for i in range(3):
+            p[i] += R[i, 0] * pos[j, 0] + R[i, 1] * pos[j, 1] + R[i, 2] * pos[j, 2]
+            for k in range(3):
+                S[i, k] = R[i, 0] * rot[j, 0, k] + R[i, 1] * rot[j, 1, k] + R[i, 2] * rot[j, 2, k]
+        R[:] = S
+        for i in range(3):
+            origin[j, i] = p[i]
+            direction[j, i] = R[i, 0] * axis[j, 0] + R[i, 1] * axis[j, 1] + R[i, 2] * axis[j, 2]
+        _turn(R, axis[j], q[j])
+    for i in range(3):
+        p[i] += R[i, 0] * tip[0] + R[i, 1] * tip[1] + R[i, 2] * tip[2]
+    return p, R, origin, direction
 
 
 @njit(cache=True)
 def _solve(pos, rot, axis, tip, limits, reach, targets, q0, iterations):
-    out, miss = np.empty((len(targets), 6)), np.empty(len(targets))
-    J, e = np.empty((6, 6)), np.empty(6)
+    out = np.empty((len(targets), 6))
+    J, e, H = np.empty((6, 6)), np.empty(6), np.empty((6, 6))
     for n in range(len(targets)):
         q = q0.copy()
-        for it in range(iterations + 1):
+        for _ in range(iterations):
             p, R, origin, direction = _forward(pos, rot, axis, tip, q)
             # pull targets towards the hip that would need an almost straight leg
-            d = targets[n] - tip - origin[1]
-            target = origin[1] + d * min(1.0, reach / np.sqrt((d**2).sum())) + tip
-            e[:3] = target - p
-            miss[n] = np.sqrt((e[:3] ** 2).sum())
-            if it == iterations:
-                break
+            length = 0.0
+            for i in range(3):
+                e[i] = targets[n, i] - tip[i] - origin[1, i]
+                length += e[i] ** 2
+            scale = min(1.0, reach / np.sqrt(length))
+            for i in range(3):
+                e[i] = origin[1, i] + e[i] * scale + tip[i] - p[i]
             # small-angle error of the rotation, exact at the solution
             e[3], e[4], e[5] = (R[1, 2] - R[2, 1]) / 2, (R[2, 0] - R[0, 2]) / 2, (R[0, 1] - R[1, 0]) / 2
+            if np.abs(e).max() < 1e-9:
+                break
             for j in range(6):
-                J[:3, j], J[3:, j] = np.cross(direction[j], p - origin[j]), direction[j]
-            dq = J.T @ np.linalg.solve(J @ J.T + 1e-5 * np.eye(6), e)
+                a, b, c = direction[j]
+                x, y, z = p[0] - origin[j, 0], p[1] - origin[j, 1], p[2] - origin[j, 2]
+                J[0, j], J[1, j], J[2, j] = b * z - c * y, c * x - a * z, a * y - b * x
+                J[3, j], J[4, j], J[5, j] = a, b, c
+            # damped least squares: (J J' + d I) y = e by Cholesky, then dq = J' y
+            for i in range(6):
+                for j in range(i + 1):
+                    v = 1e-5 if i == j else 0.0
+                    for k in range(6):
+                        v += J[i, k] * J[j, k]
+                    for k in range(j):
+                        v -= H[i, k] * H[j, k]
+                    H[i, j] = np.sqrt(v) if i == j else v / H[j, j]
+            for i in range(6):
+                for k in range(i):
+                    e[i] -= H[i, k] * e[k]
+                e[i] /= H[i, i]
+            for i in range(5, -1, -1):
+                for k in range(i + 1, 6):
+                    e[i] -= H[k, i] * e[k]
+                e[i] /= H[i, i]
             for j in range(6):
-                q[j] = min(max(q[j] + min(max(dq[j], -0.4), 0.4), limits[j, 0]), limits[j, 1])
+                dq = 0.0
+                for k in range(6):
+                    dq += J[k, j] * e[k]
+                q[j] = min(max(q[j] + min(max(dq, -0.4), 0.4), limits[j, 0]), limits[j, 1])
         out[n] = q
-    return out, miss
+    return out
 
 
 class LegKinematics:
@@ -96,7 +134,7 @@ class LegKinematics:
 
         Every pose starts from ``q`` (12), so that a bad solution cannot persist.
         """
-        return np.hstack([_solve(*self.legs[i], feet[:, i].copy(), q[6 * i : 6 * i + 6].copy(), iterations)[0]
+        return np.hstack([_solve(*self.legs[i], feet[:, i].copy(), q[6 * i : 6 * i + 6].copy(), iterations)
                           for i in range(2)])
 
 

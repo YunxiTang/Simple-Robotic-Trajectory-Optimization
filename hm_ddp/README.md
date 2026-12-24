@@ -88,12 +88,13 @@ uv run python -m hm_ddp.examples.mpc_trot --push 0 40 --video videos/mpc_trot.mp
 
 This trots ANYmal C with a 0.4 s window, replanning every 20 ms. The robot is simulated
 at a 2 ms step instead of the 10 ms of the plans, and each plan takes effect one period
-after its measurement. On an 18-core Mac a plan takes about 8 ms (12 ms at most) with nothing else running.
+after its measurement. On an 18-core Mac a plan takes about 5 ms (8 ms at most) with nothing
+else running.
 In simulation, over a 1.2 m trot with pushes in 4 directions at 2 times:
 
 | Push on the trunk [N s] | 40 | 60 | 80 | 100 |
 | --- | --- | --- | --- | --- |
-| Recovered | 8 / 8 | 7 / 8 | 3 / 8 | 0 / 8 |
+| Recovered | 8 / 8 | 7 / 8 | 2 / 8 | 0 / 8 |
 
 It also reached the goal with 10 kg of extra trunk mass, or a friction coefficient of
 0.35 instead of 0.8, neither known to the planner. The state is assumed to be measured
@@ -114,8 +115,11 @@ uv run python -m hm_ddp.examples.humanoid --push 0 40 --video videos/g1_mpc.mp4
 
 G1 has 29 motors, 70 state dimensions and four contact points per foot. It walks 1.75 m
 in 8 steps under MPC, with a 0.4 s window and a new plan every 20 ms. On an 18-core Mac a
-plan takes about 16 ms, but single plans can exceed the 20 ms (27 ms was seen). The
-simulation does not penalize late plans.
+plan takes about 13 ms. The simulation uses the measured planning times: the robot follows
+the old plan until the new one is ready. With nothing else running, no plan was late in 16
+walks with 40 N s pushes (about 4000 plans), and 14 of 3522 with 55 N s. A busy computer
+makes plans late, and that matters: with 40 N s pushes and every plan taking 30 ms, 10 of 16
+walks stay up, and with 40 ms 5 of 16.
 
 - **Footholds.** At every plan, the linear inverted pendulum predicts where the capture
   point will be when the swing foot lands, and the foothold moves to match it. If the
@@ -131,9 +135,10 @@ simulation does not penalize late plans.
   | Push | Fixed footholds | Adaptive footholds |
   | --- | --- | --- |
   | 40 N s | 4 of 16 stay up | 15 of 16 stay up |
-  | 55 N s | 0 of 16 | 13 of 16 |
+  | 55 N s | 0 of 16 | 11 of 16 |
 
-  Most recovered runs end within 1 cm of the goal, but the hardest pushes can take 15
+  55 N s is about the limit: small numerical changes gave 9 to 13 of 16. Most recovered
+  runs end within 1 cm of the goal, but the hardest pushes can take 15
   extra steps or more; a few runs were still stepping when the test ended at 8 s.
 
 Robustness depends on the settings. With the very soft contacts tried first, or the full

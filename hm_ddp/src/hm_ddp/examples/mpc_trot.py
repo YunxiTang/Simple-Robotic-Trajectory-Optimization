@@ -3,12 +3,13 @@
     uv run python -m hm_ddp.examples.mpc_trot --push 0 40 --video mpc.mp4
 
 The simulated robot runs at a 2 ms step, while the plans use 10 ms. A plan only takes
-effect one planning period after the measurement it is based on, to leave time to
-compute it.
+effect one planning period after the measurement it is based on, or later if computing
+it took longer.
 """
 
 import argparse
 import copy
+import math
 import time
 
 import mujoco
@@ -20,8 +21,15 @@ from hm_ddp.examples.video import push_arrows, save_video
 
 
 def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=60,
-             limit=LEG_TORQUE, fallen=0.25):
+             limit=LEG_TORQUE, fallen=0.25, latency=0.0):
     """Run the controller on ``plant``, which may differ from the planning model.
+
+    Planning starts every ``every`` steps, for the state predicted at the end of that
+    period, and the plan takes effect there. If planning takes longer, the robot follows
+    the old plan until the new one is ready, and only then the next planning starts.
+    ``latency`` is the assumed planning time in seconds, a function of the number of the
+    plan that returns it, or "measured" for the real time. ``delay=False`` applies plans
+    immediately.
 
     ``pushes`` holds (step, impulse): a change of trunk momentum in N s, world frame.
     A controller with a method ``finished(t)`` can end the simulation early.
@@ -38,10 +46,11 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
 
     def control(plan, t, x):
         t0, (xs, us, K) = plan
-        i = t - t0
+        i = min(t - t0, len(us) - 1)
         return np.clip(us[i] + K[i] @ dyn.space.diff(x, xs[i]), -limit, limit)
 
     plan = following = (0, controller.plan(0, x))
+    ready = 0
     finished = getattr(controller, "finished", lambda t: False)
     for t in range(p.N + extra_steps):
         if finished(t):
@@ -50,20 +59,25 @@ def simulate(controller, plant, p, every=2, delay=True, pushes=(), extra_steps=6
             if step == t:
                 d.qvel[:3] += np.asarray(impulse) / mass
                 x = np.r_[d.qpos, d.qvel]
-        if t % every == 0:
+        if t == ready:
+            start, at = x, t
             if delay:
-                # switch to the plan made in the last period, and make the next one
-                # for the state where this one should lead
+                # switch to the finished plan, and make the next one for the state where
+                # this one should lead
                 plan, ahead = following, x[None]
                 for i in range(t, t + every):
                     ahead = dyn.step(ahead, control(plan, i, ahead[0])[None])
                 start, at = ahead[0], t + every
-            else:
-                start, at = x, t
             begin = time.perf_counter()
             following = at, controller.plan(at, start)
             times.append(time.perf_counter() - begin)
-            plan = plan if delay else following
+            ready = t + every
+            if delay:
+                wait = (times[-1] if latency == "measured" else
+                        latency(len(times) - 1) if callable(latency) else latency)
+                ready = t + max(every, math.ceil(wait / dyn.dt - 1e-9))
+            else:
+                plan = following
         for _ in range(sub):
             d.ctrl[:] = control(plan, t, np.r_[d.qpos, d.qvel])
             mujoco.mj_step(plant, d)
@@ -94,9 +108,10 @@ def main():
     args = ap.parse_args()
 
     model, p, *_ = trot_problem(args.distance, args.steps)
-    dyn = MujocoCPU(model, nthread=args.threads)
+    dyn = MujocoCPU(model, nthread=args.threads, central=False)
     pushes = [(round(t / dyn.dt), (-1) ** i * np.r_[args.push, 0]) for i, t in enumerate(args.push_at)]
-    xs, us, times, up = simulate(MPC(dyn, p, args.horizon), fine_plant(model), p, pushes=pushes)
+    xs, us, times, up = simulate(MPC(dyn, p, args.horizon), fine_plant(model), p, pushes=pushes,
+                                 latency="measured")
     print(f"{'walked' if up else 'FELL after'} {xs[-1, 0] - xs[0, 0]:.3f} m in {len(us) * dyn.dt:.2f} s, "
           f"final trunk error {np.linalg.norm(xs[-1, :3] - p.goal[:3]):.3f} m, "
           f"peak torque {np.abs(us).max():.0f} N m, planning time {1e3 * np.median(times):.0f} ms "
