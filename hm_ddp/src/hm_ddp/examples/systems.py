@@ -333,7 +333,122 @@ def quadruped_trot():
     return m, p, xs, us, Options(phases=p.N // 2)
 
 
-SYSTEMS = {f.__name__: f for f in (acrobot, cart_double_pendulum, arm7, quadrotor3d, quadruped, quadruped_trot)}
+TIDYBOT = Path(__file__).parent / "assets" / "stanford_tidybot" / "tidybot.xml"
+TIDYBOT_POSE = [0, 0, 0, 0, 0.26179939, np.pi, -2.26892803, 0, 0.95993109, np.pi / 2]  # Menagerie's "home"
+TABLES = np.array([[0.62, 0.0], [4.3, 1.2]])  # the second one is wider and higher
+TABLE_R, TABLE_H = np.array([0.22, 0.32]), np.array([0.70, 0.90])
+POSTS, POST_R = np.array([[2.2, -0.15], [2.2, 0.85]]), 0.12
+BASE_R, LINK_R = 0.32, 0.08  # of the robot's base and arm, with margins of about 3 cm
+CUP_R, CUP_H, CUP_TILT = 0.04, 0.12, np.deg2rad(3)
+CUP_GOAL = np.array([*TABLES[1], TABLE_H[1] + 0.01])  # bottom of the cup, 1 cm above the table
+
+
+def tidybot():
+    """TidyBot, a base that drives in any direction with a 7-joint arm, holding a cup.
+
+    There are no contacts: the fingers are fixed and the cup is a part of the hand.
+    """
+    spec = mujoco.MjSpec.from_file(str(TIDYBOT))
+    spec.option.timestep = 0.02
+    fingers = [j for j in spec.joints if not j.name.startswith("joint_")]
+    for items in (spec.keys, spec.equalities, spec.actuators, spec.tendons, spec.excludes, fingers):
+        for item in list(items):
+            spec.delete(item)
+    for g in spec.geoms:
+        g.contype = g.conaffinity = 0
+    for j in spec.joints:
+        spec.add_actuator(name=j.name, target=j.name, trntype=mujoco.mjtTrn.mjTRN_JOINT)
+    # the y axis of the hand points down in TIDYBOT_POSE, and the cup is between the pads
+    hand, middle, down = spec.body("bracelet_link"), np.array([0, 0, -0.193]), np.array([0, CUP_H / 2, 0])
+    hand.add_geom(name="cup", type=mujoco.mjtGeom.mjGEOM_CYLINDER, fromto=[*(middle + down), *(middle - down)],
+                  size=[CUP_R, 0, 0], mass=0.3, contype=0, conaffinity=0, rgba=[0.2, 0.5, 0.9, 1])
+    hand.add_site(name="cup_bottom", pos=middle + down)
+    hand.add_site(name="cup_top", pos=middle - down)
+    for name in ("forearm", "spherical_wrist_1", "spherical_wrist_2", "bracelet"):
+        spec.body(f"{name}_link").add_site(name=name)
+    spec.body("forearm_link").add_site(name="mid_forearm", pos=[0, -0.12, 0])
+
+    def scenery(kind, pos, size, rgba):
+        spec.worldbody.add_geom(type=kind, pos=pos, size=size, rgba=rgba, contype=0, conaffinity=0)
+
+    cylinder = mujoco.mjtGeom.mjGEOM_CYLINDER
+    scenery(mujoco.mjtGeom.mjGEOM_PLANE, [2, 0.5, 0], [8, 8, 0.1], [0.8, 0.8, 0.8, 1])
+    for (x, y), radius, h in zip(TABLES, TABLE_R, TABLE_H):
+        scenery(cylinder, [x, y, h - 0.015], [radius, 0.015, 0], [0.75, 0.6, 0.45, 1])
+        scenery(cylinder, [x, y, h / 2 - 0.015], [0.04, h / 2 - 0.015, 0], [0.4, 0.4, 0.4, 1])
+    for x, y in POSTS:
+        scenery(cylinder, [x, y, 0.6], [POST_R, 0.6, 0], [0.8, 0.45, 0.35, 1])
+    scenery(cylinder, CUP_GOAL + [0, 0, CUP_H / 2], [CUP_R * 1.1, CUP_H / 2, 0], [0.1, 0.8, 0.2, 0.4])
+    spec.worldbody.add_light(pos=[2, -1, 6], dir=[0, 0.2, -1], diffuse=[0.6] * 3, cutoff=80)
+    spec.worldbody.add_camera(name="side", pos=[2.2, -4.2, 3.2], xyaxes=[1, 0, 0, 0, 0.5, 0.87])
+    spec.add_texture(type=mujoco.mjtTexture.mjTEXTURE_SKYBOX, width=64, height=384,
+                     builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT, rgb1=[.95, .97, 1], rgb2=[.6, .72, .85])
+    return spec.compile()
+
+
+def mobile_manipulator():
+    """TidyBot carries a full cup between two posts to a higher and wider table.
+
+    The cup stays within 3 degrees of upright. Only its final position is given: where the
+    base stops and how the arm lifts and reaches are up to the solver.
+    """
+    m = tidybot()
+    cup = SiteKinematics(m, ["cup_bottom", "cup_top"])
+    arm = SiteKinematics(m, ["forearm", "mid_forearm", "spherical_wrist_1", "spherical_wrist_2", "bracelet",
+                             "cup_bottom"])
+    margin = np.r_[np.full(5, 0.055), 0.005]  # height of these points above the tables
+    obstacles = np.r_[POSTS, TABLES]  # for the base; the arm only avoids the posts
+    clear_base = np.r_[[POST_R + BASE_R] * 2, TABLE_R + BASE_R] ** 2
+    clear_arm = (POST_R + LINK_R) ** 2
+    tilt = np.sin(CUP_TILT) / np.sqrt(2)  # for both directions together
+
+    def floor(xy):
+        """The height to stay above, a smooth step up to the second table, and its gradient."""
+        d = (xy - TABLES[1]) / 0.65
+        s = (d**2).sum(-1)
+        rise = (TABLE_H[1] - TABLE_H[0]) * np.exp(-(s**4))
+        return TABLE_H[0] + rise, -8 / 0.65 * (rise * s**3)[..., None] * d
+
+    def keep(x):
+        """The base and the arm clear the obstacles, the cup is upright and both stay above the tables."""
+        base = clear_base - ((x[..., None, :2] - obstacles) ** 2).sum(-1)
+        pos, ends = arm.pos(x), cup.pos(x)[..., :2]
+        far = clear_arm - ((pos[..., None, :2] - POSTS) ** 2).sum(-1)
+        low = floor(pos[..., :2])[0] + margin - pos[..., 2]
+        lean = (ends[..., 1, :] - ends[..., 0, :]) / CUP_H  # horizontal part of the cup's axis
+        return np.concatenate([base, far.reshape(*x.shape[:-1], -1), lean - tilt, -lean - tilt, low], -1)
+
+    def keep_jac(x):
+        b = x.shape[:-1]
+        base = np.zeros((*b, len(obstacles), 20))
+        base[..., :2] = -2 * (x[..., None, :2] - obstacles)
+        xy, J, ends = arm.pos(x)[..., :2], arm.jac(x), cup.jac(x)[..., :2, :]
+        far = -2 * np.einsum("...spi,...sij->...spj", xy[..., None, :] - POSTS, J[..., :2, :]).reshape(*b, -1, 20)
+        low = np.einsum("...si,...sij->...sj", floor(xy)[1], J[..., :2, :]) - J[..., 2, :]
+        lean = (ends[..., 1, :, :] - ends[..., 0, :, :]) / CUP_H
+        return np.concatenate([base, far, lean, -lean, low], -2)
+
+    N, x0 = 300, np.r_[TIDYBOT_POSE, np.zeros(10)]
+    force = np.array([150, 150, 60] + [105] * 4 + [52] * 3)  # assumed for the base, N and N m
+    speed = [1, 1, 1.5] + [1.39] * 4 + [1.22] * 3  # m/s and rad/s, also assumed for the base
+    limits = [(3 + j, *m.jnt_range[3 + j]) for j in (1, 3, 5)] + [(10 + j, -v, v) for j, v in enumerate(speed)]
+    path, jac = bounds(force, 20, limits, keep, keep_jac)
+    d = mujoco.MjData(m)
+    d.qpos[:] = x0[:10]
+    mujoco.mj_forward(m, d)
+    hold = d.qfrc_bias.copy()
+    p = Problem(x0, x0, N, Q=np.diag([0] * 3 + [0.2] * 7 + [0.1] * 10), R=np.diag(0.1 / force**2),
+                Qf=np.diag([0] * 3 + [0.2] * 7 + [0.1] * 10), path=path, path_jac=jac,
+                terminal_idx=tuple(range(10, 20)), uref=hold,
+                terminal_fn=lambda x: cup.pos(x)[..., 0, :] - CUP_GOAL, terminal_jac=lambda x: cup.jac(x)[0])
+    # guess: the base moves in a straight line and the arm does not
+    xs = np.tile(x0, (N + 1, 1))
+    xs[:, :2] = line(np.zeros(2), TABLES[1] - [0.7, 0], N)
+    return m, p, xs, np.tile(hold, (N, 1)), Options(phases=10)
+
+
+SYSTEMS = {f.__name__: f for f in (acrobot, cart_double_pendulum, arm7, quadrotor3d, quadruped, quadruped_trot,
+                                   mobile_manipulator)}
 
 
 # Contacts need more care in float32: finite-difference steps for (positions, velocities,
@@ -350,6 +465,7 @@ VIEWS = {
     "quadrotor3d": ((2, 0, 1), 5, 90, -89),
     "quadruped": ((0, 0, 0.32), 2.6, 125, -15),
     "quadruped_trot": ((0.6, 0, 0.3), 3.6, 110, -12),
+    "mobile_manipulator": ((1.95, 0.45, 0.6), 4.9, 75, -28),
 }
 
 
@@ -414,7 +530,7 @@ def main():
         film(model, r.xs, args.film)
     if args.video:
         path = closed[::6, :3] if args.system == "quadrotor3d" else ()
-        goal = None if args.system == "arm7" else p.goal  # the arm's goal is a point
+        goal = None if args.system in ("arm7", "mobile_manipulator") else p.goal  # their goal is a point
         save_video(model, closed, args.video, *VIEWS[args.system],
                    decorate=lambda scene, _: add_path(scene, path), goal=goal)
 

@@ -19,6 +19,8 @@ def test_system_converges_and_replays(name):
     assert np.abs(dyn.space.diff(closed, r.xs)).max() < 1e-5
     if name == "quadruped_trot":
         assert_trots(model, r.xs)
+    if name == "mobile_manipulator":
+        assert_carries(model, r.xs)
 
 
 def assert_trots(model, xs):
@@ -33,6 +35,24 @@ def assert_trots(model, xs):
     assert xs[-1, 0] - xs[0, 0] > 1.19
     assert ((np.diff(pairs.astype(int), axis=0) == 1).sum(0) == 3).all()  # 3 swings each
     assert not pairs.all(1).any()
+
+
+def assert_carries(model, xs):
+    """The real shapes stay apart, though the solver only sees circles and points."""
+    d, solid = mujoco.MjData(model), mujoco.mjtGeom.mjGEOM_CYLINDER
+    robot = [g for g in range(model.ngeom)
+             if model.geom_bodyid[g] and (model.geom_group[g] == 3 or model.geom(g).name == "cup")]
+    scene = [g for g in range(model.ngeom)
+             if not model.geom_bodyid[g] and model.geom_type[g] == solid and model.geom_rgba[g, 3] == 1]
+    assert len(robot) > 15 and len(scene) == 6  # two tables with a leg each, and two posts
+    cup = [model.site("cup_bottom").id, model.site("cup_top").id]
+    for x in xs[::5]:
+        d.qpos[:] = x[: model.nq]
+        mujoco.mj_forward(model, d)
+        assert min(mujoco.mj_geomDistance(model, d, a, b, 0.1, None) for a in robot for b in scene) > 0
+        axis = np.diff(d.site_xpos[cup], axis=0)[0]
+        assert axis[2] / np.linalg.norm(axis) > np.cos(np.deg2rad(3.01))
+    np.testing.assert_allclose(d.site_xpos[cup[0]], [4.3, 1.2, 0.91], atol=1e-6)
 
 
 def test_merge_closes_gaps():

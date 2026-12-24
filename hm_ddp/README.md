@@ -9,7 +9,7 @@ and relaxed-barrier stages are replaced by one penalty and one outer loop.
 | <img src="docs/gifs/acrobot.gif" width="270" alt="Acrobot swing-up"><br>Acrobot swing-up | <img src="docs/gifs/cart_double_pendulum.gif" width="270" alt="Double pendulum on a cart"><br>Double pendulum on a cart | <img src="docs/gifs/planar_quadrotor.gif" width="270" alt="Planar quadrotor"><br>Planar quadrotor |
 | <img src="docs/gifs/quadrotor3d.gif" width="270" alt="3D quadrotor between pillars"><br>3D quadrotor between pillars | <img src="docs/gifs/arm7.gif" width="270" alt="7-joint arm around a ball"><br>7-joint arm around a ball | <img src="docs/gifs/quadruped.gif" width="270" alt="ANYmal stands up and twists"><br>ANYmal stands up and twists |
 | <img src="docs/gifs/quadruped_trot.gif" width="270" alt="ANYmal trots, one long plan"><br>ANYmal trots, one long plan | <img src="docs/gifs/mpc_trot.gif" width="270" alt="ANYmal under MPC, pushed with 40 N s"><br>ANYmal under MPC, pushed with 40 N s | <img src="docs/gifs/g1_mpc.gif" width="270" alt="Unitree G1 under MPC, pushed with 40 N s"><br>Unitree G1 under MPC, pushed with 40 N s |
-| <img src="docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s |  |  |
+| <img src="docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s | <img src="docs/gifs/mobile_manipulator.gif" width="270" alt="TidyBot carries a cup to a table"><br>TidyBot carries a cup to a table |  |
 
 Green is the goal, red arrows are pushes. The full videos are in `videos/`.
 
@@ -72,8 +72,9 @@ trajectory to 1e-5.
 | `quadrotor3d` | 12, 4, 300 | fly between pillars and turn 180 degrees | 2.0167 | 186 |
 | `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 42 |
 | `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2423 | 69 |
+| `mobile_manipulator` | 20, 10, 300 | TidyBot carries a cup to another table | 0.3316 | 240 |
 
-The robot is ANYmal C from MuJoCo Menagerie (`examples/assets/anymal_c`, BSD-3-Clause),
+The four-legged robot is ANYmal C from MuJoCo Menagerie (`examples/assets/anymal_c`, BSD-3-Clause),
 with torque motors, contacts only at the feet and simplified friction, see `anymal()`.
 
 For the trot, the gait timing, footholds and trunk speed are given as a kinematic sketch
@@ -83,6 +84,22 @@ trajectory in `Problem.xf`. The torques, contact forces and actual motion are op
 Differences from the MATLAB solvers: phases do not wait for each other, gaps are
 closed gradually and are part of the line search, input limits are handled by the
 penalty instead of clamping, and terminal equalities are enforced.
+
+The mobile manipulator is Stanford's TidyBot from MuJoCo Menagerie
+(`examples/assets/stanford_tidybot`; MIT, with BSD-licensed arm and gripper): a base that
+drives in any direction and a 7-joint arm. It takes a cup from one table, passes between two
+posts and holds the cup 1 cm above the middle of a higher and wider table, all in 6 s. The
+cup stays within 3 degrees of upright. Only the final position of the cup is given, so the
+solver chooses where the base stops and how the arm lifts and reaches.
+
+- The solver sees the base as a circle and the arm as a few points. A test checks the real
+  meshes and the cup against the tables and posts; the closest they get is about 2 mm, at
+  the table's edge. The solver does not check the robot
+  against itself, but in this motion the forearm and wrist stay 24 cm from the base and shoulder.
+- The cup is fixed to the hand: there is no grasping, and no contact or friction at all.
+- The model has no torque limits for the base and no speed limits. The limits used
+  for the base (150 N, 60 N m, 1 m/s) are assumptions.
+- The base and arm are driven by forces and torques, not by Menagerie's position controllers.
 
 ## Model predictive control
 
@@ -206,7 +223,7 @@ The robot is from MuJoCo Menagerie (`examples/assets/unitree_g1`, BSD-3-Clause).
 | `riccati.py` | Backward pass and linear rollout, compiled with Numba |
 | `solver.py` | `HMDDP`, `Options`, `Result` |
 | `mpc.py` | `MPC` |
-| `examples/` | Example systems, ANYmal and G1 walking, sensor noise and model errors, video output |
+| `examples/` | Example systems, ANYmal and G1 walking, a mobile manipulator, sensor noise and model errors, video output |
 
 ## Limitations
 
@@ -231,6 +248,6 @@ The robot is from MuJoCo Menagerie (`examples/assets/unitree_g1`, BSD-3-Clause).
 - On Warp, contact models need a smaller finite-difference step for positions
   (`eps=(5e-5, 3e-3, 2e-2)`). On Warp's CPU device, `quadruped` gets to the same cost as
   the CPU backend but does not meet the stop test, and `quadruped_trot` did not converge
-  within 85 s.
+  within 85 s. `mobile_manipulator`, which has no contacts, converged in about 100 s.
 - Solver warm starts are not carried between steps.
 - Constraint Jacobians are supplied by the user.
