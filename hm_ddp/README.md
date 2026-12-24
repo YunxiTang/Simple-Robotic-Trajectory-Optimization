@@ -1,0 +1,143 @@
+# hm-ddp
+
+Constrained multiple-shooting DDP on MuJoCo dynamics: a Python rewrite of the
+solvers in `../ddp`. The AL and relaxed-barrier stages are replaced by one penalty
+and one outer loop.
+
+## Setup and run
+
+```sh
+cd hm_ddp
+uv sync
+uv run python -m hm_ddp.examples.planar_quadrotor --plot quad.png
+uv run python -m hm_ddp.examples.systems quadruped --film quadruped.png
+uv run python -m hm_ddp.examples.systems quadruped --video videos/quadruped.mp4  # needs ffmpeg
+uv run pytest
+```
+
+With the MuJoCo Warp backend (NVIDIA GPU, or CPU for development):
+
+```sh
+uv sync --extra warp
+uv run python -m hm_ddp.examples.planar_quadrotor --backend warp --device cuda:0 --polish
+```
+
+Warp simulates in float32, so the solver relaxes its tolerances to about 1e-4 (they
+follow `dyn.precision`). `--polish` continues from that solution, including its
+multipliers, with float64 CPU MuJoCo and reaches 1e-6.
+
+## Method
+
+Each outer iteration minimizes the cost plus an *augmented barrier* penalty with
+multiple-shooting DDP, updates the multipliers, and shrinks `tau`. The penalty is
+a relaxed log barrier shifted and scaled by the multipliers, so it is also an
+augmented Lagrangian. See `src/hm_ddp/penalty.py` for the formula.
+
+Each inner iteration:
+
+1. linearizes all time steps in one batch (central differences),
+2. runs the backward pass, including the gaps between phases,
+3. gets every phase start from a linear rollout, so gaps shrink by `1 - alpha`,
+4. simulates all phases in one batch, trying the full step first and the smaller
+   steps together only if it fails, and
+5. picks a step by cost, penalty and the predicted cost of closing the remaining
+   gaps, `p . g + 0.5 g' Vxx g`, from the value function of the backward pass. This
+   has no weight to tune.
+
+If the steps stall, the phases are merged: the solution is simulated from `x0` with
+its feedback gains, which closes all gaps, and the solve continues with one phase.
+This mostly happens with contacts, whose kinks (touching, sticking and slipping) can
+make multiple shooting zigzag forever. Merging is off for float32 backends unless
+`Options.merge` is set, because it gives up batching over the phases.
+
+## Example systems
+
+`examples/systems.py`. On the CPU backend all converge to a violation, terminal error
+and complementarity below 1e-6, and `mj_step` with the feedback gains reproduces each
+trajectory to 1e-5 (5e-3 for the trot).
+
+| System | States, inputs, steps | Task | Cost | Iterations |
+| --- | --- | --- | --- | --- |
+| `acrobot` | 4, 1, 500 | swing up, torque limit | 1.0137 | 237 |
+| `cart_double_pendulum` | 6, 1, 300 | swing up on a short track | 0.7396 | 181 |
+| `arm7` | 14, 7, 200 | reach a point around a ball, torque and joint limits | 0.2158 | 53 |
+| `quadrotor3d` | 12, 4, 300 | fly between pillars and turn 180 degrees | 2.0167 | 186 |
+| `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 38 |
+| `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2392 | 97 |
+
+The robot is ANYmal C from MuJoCo Menagerie (`examples/assets/anymal_c`, BSD-3-Clause),
+with torque motors, contacts only at the feet and simplified friction, see `anymal()`.
+
+For the trot, the gait timing, footholds and trunk speed are given as a kinematic sketch
+(`trot_sketch`). It serves as the guess and as the reference in the cost, passed as a
+trajectory in `Problem.xf`. The torques, contact forces and actual motion are optimized.
+
+Differences from the MATLAB solvers: phases do not wait for each other, gaps are
+closed gradually and are part of the line search, input limits are handled by the
+penalty instead of clamping, and terminal equalities are enforced.
+
+## Model predictive control
+
+`MPC` (`mpc.py`) follows the reference of a long problem by solving a short window from
+the measured state, again and again. Each plan takes one DDP iteration from the previous
+plan, with one phase per time step; the difference between the measured and the planned
+state is just a gap that the step closes.
+
+```sh
+uv run python -m hm_ddp.examples.mpc_trot --push 0 40 --video videos/mpc_trot.mp4
+```
+
+This trots ANYmal C with a 0.4 s window, replanning every 20 ms. The robot is simulated
+at a 2 ms step instead of the 10 ms of the plans, and each plan takes effect one period
+after its measurement. On an 18-core Mac a plan takes about 8 ms (12 ms at most) with nothing else running.
+In simulation, over a 1.2 m trot with pushes in 4 directions at 2 times:
+
+| Push on the trunk [N s] | 40 | 60 | 80 | 100 |
+| --- | --- | --- | --- | --- |
+| Recovered | 8 / 8 | 7 / 8 | 3 / 8 | 0 / 8 |
+
+It also reached the goal with 10 kg of extra trunk mass, or a friction coefficient of
+0.35 instead of 0.8, neither known to the planner. The state is assumed to be measured
+perfectly, and the step schedule stays fixed.
+
+Keep one phase per time step (the default). With 10 phases and a plan every 40 ms the
+robot fell even without a push.
+
+## Layout
+
+| File | Contents |
+| --- | --- |
+| `dynamics.py` | Batched `step` / `linearize` interface and the CPU MuJoCo backend |
+| `warp_dynamics.py` | MuJoCo Warp backend, one world per batch row |
+| `penalty.py` | The augmented barrier |
+| `statespace.py` | State differences for free and ball joints (rotations) |
+| `problem.py` | Cost and constraints |
+| `riccati.py` | Backward pass, linear rollout and costates, compiled with Numba |
+| `solver.py` | `HMDDP`, `Options`, `Result` |
+| `mpc.py` | `MPC` |
+
+## Limitations
+
+- `Result.status == "infeasible"` means the solver got stuck at an infeasible point
+  from that guess, not that no solution exists. Try a guess with another route.
+- The first run takes about 2 s longer while Numba compiles; the result is cached.
+- Solutions are local. In the quadrotor example, 1 or 2 phases (or a different
+  `tau0`) can lead to a costlier route over the obstacles.
+- Models with actuator states are rejected.
+- The Warp backend has only been run on Warp's CPU device. The CUDA path (which
+  records the step as a graph) is untested.
+- With Warp, only the simulation runs on the GPU. States are copied to and from the
+  host at every step, and the backward pass runs on the CPU.
+- With contacts, solutions depend on the options more than usual: different phase counts
+  end in slightly different local optima.
+- The solver does not choose which feet step or when; the trot follows a given schedule.
+- A single plan is not a controller: with only the feedback gains of `quadruped_trot`, a
+  5 N s push makes the robot fall or stray. Use `MPC` for that.
+- Loaded feet creep about 13 to 15 cm in total over the 1.2 m trot, because MuJoCo's
+  friction is soft. A higher `impratio` reduces this but slows convergence a lot.
+- On Warp, contact models need a smaller finite-difference step for positions
+  (`eps=(5e-5, 3e-3, 2e-2)`). On Warp's CPU device, `quadruped` gets to the same cost as
+  the CPU backend but does not meet the stop test, and `quadruped_trot` did not converge
+  within 85 s.
+- Solver warm starts are not carried between steps.
+- Constraint Jacobians are supplied by the user.

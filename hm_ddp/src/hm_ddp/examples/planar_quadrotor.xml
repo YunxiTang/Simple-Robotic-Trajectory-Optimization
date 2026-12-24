@@ -1,0 +1,25 @@
+<!-- Matches ddp/*/Planar_Quadrotor/@planar_quadrotor: m = 0.8, l = 0.3, J = 0.2*m*l^2.
+     Motion is in the world x-z plane. The hinge axis is -y so that thrust points
+     along (-sin(theta), cos(theta)), as in the MATLAB model. -->
+<mujoco model="planar_quadrotor">
+  <option timestep="0.01" integrator="RK4" gravity="0 0 -9.81">
+    <flag contact="disable"/>
+  </option>
+  <asset><texture type="skybox" builtin="gradient" rgb1=".95 .97 1" rgb2=".6 .72 .85" width="64" height="384"/></asset>
+  <worldbody>
+    <light pos="3 -5 5" dir="0 1 -1"/>
+    <body name="quad">
+      <joint name="x" type="slide" axis="1 0 0"/>
+      <joint name="z" type="slide" axis="0 0 1"/>
+      <joint name="theta" type="hinge" axis="0 -1 0"/>
+      <inertial pos="0 0 0" mass="0.8" diaginertia="0.0144 0.0144 0.0144"/>
+      <geom type="box" size="0.15 0.03 0.02" rgba=".95 .5 .1 1"/>
+      <site name="left" pos="-0.15 0 0"/>
+      <site name="right" pos="0.15 0 0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="u1" site="left" gear="0 0 1 0 0 0"/>
+    <motor name="u2" site="right" gear="0 0 1 0 0 0"/>
+  </actuator>
+</mujoco>

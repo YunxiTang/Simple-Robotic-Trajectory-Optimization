@@ -1,7 +1,7 @@
 # Simple Robotic Trajectory Optimization
 
 Trajectory optimization and optimal control for simple robotic systems, mostly in
-MATLAB: differential dynamic programming (DDP/SLQ) and its multiple-shooting and
+MATLAB with some Python: differential dynamic programming (DDP/SLQ) and its multiple-shooting and
 constrained variants, with direct methods for comparison.
 
 ## Layout
@@ -12,6 +12,7 @@ constrained variants, with direct methods for comparison.
 | `ddp/augmented_lagrangian/` | Constrained DDP using the augmented Lagrangian method (AL) |
 | `ddp/relaxed_barrier/` | Constrained MS-DDP using a relaxed log barrier |
 | `ddp/al_barrier/` | Relaxed-barrier polishing, warm-started from the AL solution |
+| `hm_ddp/` | Python rewrite: unified constrained multiple-shooting DDP on MuJoCo ([README](hm_ddp/README.md)) |
 | `direct_methods/collocation/` | Direct collocation with OptimTraj |
 | `direct_methods/shooting/` | Direct shooting |
 | `numerical_optimal_control/` | Course material: DDP and SLQ-MPC for cart-pole and pendubot |
