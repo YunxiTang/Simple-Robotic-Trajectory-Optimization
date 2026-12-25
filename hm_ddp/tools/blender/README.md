@@ -9,7 +9,7 @@ Needs Blender (tested with 5.3; set `BLENDER` if it is not on the `PATH`).
 ```sh
 cd hm_ddp
 sh tools/blender/render_figures.sh /tmp/figs          # all systems, 128 samples
-sh tools/blender/render_figures.sh /tmp/figs 32 arm7  # quick preview of one system
+sh tools/blender/render_figures.sh /tmp/figs 32 ur5e  # quick preview of one system
 ```
 
 | Step | Script | Runs in |

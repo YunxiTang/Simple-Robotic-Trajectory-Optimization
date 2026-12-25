@@ -2,7 +2,7 @@
 
     uv run python -m hm_ddp.examples.systems acrobot
     uv run python -m hm_ddp.examples.systems quadruped --film quadruped.png
-    uv run --extra warp python -m hm_ddp.examples.systems arm7 --backend warp --polish
+    uv run --extra warp python -m hm_ddp.examples.systems ur5e --backend warp --polish
 
 Each builder returns (model, problem, xs_guess, us_guess, options).
 """
@@ -101,48 +101,74 @@ def cart_double_pendulum():
     return m, p, line(x0, xf, N), np.zeros((N, 1)), Options(phases=30)
 
 
-ARM_TORQUE = np.array([320, 320, 176, 176, 110, 40, 40.0])
-ARM_LIMIT = np.deg2rad([170, 120, 170, 120, 170, 120, 175])
-ARM_BALL, ARM_BALL_R, ARM_TARGET = np.array([0.55, 0.0, 0.55]), 0.18, np.array([0.45, -0.45, 0.45])
+UR5E = Path(__file__).parent / "assets" / "universal_robots_ur5e" / "ur5e.xml"
+UR5E_TORQUE = np.array([150, 150, 150, 28, 28, 28.0])  # the actuator force limits in the model
+UR5E_SPEED = np.pi  # rad/s, the data sheet's limit for all joints
+UR5E_POSE = np.deg2rad([-145, -70, 90, -110, -90, 0])  # the tool points down
+BALL, BALL_R, UR5E_TARGET = np.array([0.55, 0.0, 0.4]), 0.15, np.array([0.4, -0.45, 0.3])
 
 
-def arm7():
-    """Move the hand of a 7-joint arm (iiwa-like) around a ball to a point, and stop."""
-    lengths, masses = [.34, .2, .2, .2, .2, .13, .1], [4, 4, 3, 2.7, 1.7, 1.8, .4]
-    body, z = "", 0.0
-    for i, (l, w) in enumerate(zip(lengths, masses)):
-        lim = np.rad2deg(ARM_LIMIT[i])
-        body += f"""<body pos="0 0 {z}"><joint name="j{i}" axis="{'0 0 1' if i % 2 == 0 else '0 1 0'}"
-          range="{-lim} {lim}" damping="0.5" armature="0.1"/>
-          <geom type="capsule" fromto="0 0 0 0 0 {l}" size=".05" mass="{w}" rgba=".9 .6 .2 1"/>
-          <site name="s{i}" pos="0 0 {l}"/>"""
-        z = l
-    m = load(f"""
-    <mujoco><option timestep="0.01" integrator="implicitfast"><flag contact="disable" limit="disable"/></option>
-    <worldbody><light pos="1 -2 3"/><camera name="side" pos="1.7 -1.7 1.3" xyaxes=".7 .7 0 -.3 .3 .9"/>
-      <geom type="sphere" size="{ARM_BALL_R}" pos="{' '.join(map(str, ARM_BALL))}" rgba=".6 .6 .6 1"/>
-      <geom type="sphere" size=".07" pos="{' '.join(map(str, ARM_TARGET))}" rgba=".1 .8 .2 .4"/>
-      {body}{'</body>' * 7}</worldbody>
-    <actuator>{''.join(f'<motor joint="j{i}"/>' for i in range(7))}</actuator></mujoco>""")
-    links, hand = SiteKinematics(m, ["s3", "s4", "s5", "s6"]), SiteKinematics(m, ["s6"])
-    clear = ARM_BALL_R + 0.07  # ball radius, link radius and 2 cm
+def ur5e_model():
+    """A UR5e on the floor, driven by joint torques, with a ball in its way."""
+    spec = mujoco.MjSpec.from_file(str(UR5E))
+    spec.option.timestep = 0.01
+    for items in (spec.keys, spec.actuators):
+        for item in list(items):
+            spec.delete(item)
+    for g in spec.geoms:
+        g.contype = g.conaffinity = 0
+    for j in spec.joints:
+        spec.add_actuator(name=j.name, target=j.name, trntype=mujoco.mjtTrn.mjTRN_JOINT)
+    for i in range(5):
+        spec.body("forearm_link").add_site(name=f"forearm{i}", pos=[0, 0, 0.098 * i])
+    for i in (1, 2, 3):
+        spec.body(f"wrist_{i}_link").add_site(name=f"wrist{i}")
+
+    def scenery(name, kind, pos, size, rgba):
+        spec.worldbody.add_geom(name=name, type=kind, pos=pos, size=size, rgba=rgba, contype=0, conaffinity=0)
+
+    sphere = mujoco.mjtGeom.mjGEOM_SPHERE
+    scenery("floor", mujoco.mjtGeom.mjGEOM_PLANE, [0, 0, 0], [3, 3, 0.1], [0.8, 0.8, 0.8, 1])
+    scenery("ball", sphere, BALL, [BALL_R, 0, 0], [0.8, 0.45, 0.35, 1])
+    scenery("target", sphere, UR5E_TARGET, [0.03, 0, 0], [0.1, 0.8, 0.2, 0.5])
+    spec.worldbody.add_light(pos=[1, -1, 3], dir=[-0.2, 0.3, -1], diffuse=[0.6] * 3, cutoff=80)
+    spec.worldbody.add_camera(name="side", pos=[1.7, -1.4, 1.2], xyaxes=[0.7, 0.7, 0, -0.3, 0.3, 0.9])
+    spec.add_texture(type=mujoco.mjtTexture.mjTEXTURE_SKYBOX, width=64, height=384,
+                     builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT, rgb1=[.95, .97, 1], rgb2=[.6, .72, .85])
+    return spec.compile()
+
+
+def ur5e():
+    """A UR5e moves its tool around a ball to a point, and stops there with the tool pointing down."""
+    m = ur5e_model()
+    links = SiteKinematics(m, [f"forearm{i}" for i in range(5)] + ["wrist2", "wrist3", "attachment_site"])
+    tool = SiteKinematics(m, ["attachment_site", "wrist3"])
+    clear = BALL_R + 0.07  # ball radius, link radius (4 cm) and 3 cm
 
     def ball(x):
-        return clear**2 - ((links.pos(x) - ARM_BALL) ** 2).sum(-1)
+        return clear**2 - ((links.pos(x) - BALL) ** 2).sum(-1)
 
     def ball_jac(x):
-        return -2 * np.einsum("...si,...sij->...sj", links.pos(x) - ARM_BALL, links.jac(x))
+        return -2 * np.einsum("...si,...sij->...sj", links.pos(x) - BALL, links.jac(x))
 
-    N, x0 = 200, np.r_[0.7, 0.7, 0, -1.3, 0, 0.6, 0, np.zeros(7)]
-    path, jac = bounds(ARM_TORQUE, 14, [(i, -l, l) for i, l in enumerate(ARM_LIMIT)], ball, ball_jac)
+    def goal(x):
+        tip, wrist = np.moveaxis(tool.pos(x), -2, 0)
+        return np.concatenate([tip - UR5E_TARGET, (tip - wrist)[..., :2]], -1)
+
+    def goal_jac(x):
+        tip, wrist = tool.jac(x)
+        return np.concatenate([tip, (tip - wrist)[:2]])
+
+    N, x0 = 200, np.r_[UR5E_POSE, np.zeros(6)]
+    limits = [(i, *m.jnt_range[i]) for i in range(6)] + [(6 + i, -UR5E_SPEED, UR5E_SPEED) for i in range(6)]
+    path, jac = bounds(UR5E_TORQUE, 12, limits, ball, ball_jac)
     d = mujoco.MjData(m)
-    d.qpos[:] = x0[:7]
+    d.qpos[:] = UR5E_POSE
     mujoco.mj_forward(m, d)
     hold = d.qfrc_bias.copy()
-    p = Problem(x0, x0, N, Q=np.diag([0.1] * 7 + [0.1] * 7), R=1e-4 * np.eye(7), Qf=0.01 * np.eye(14),
-                path=path, path_jac=jac, terminal_idx=tuple(range(7, 14)), uref=hold,
-                terminal_fn=lambda x: hand.pos(x)[..., 0, :] - ARM_TARGET,
-                terminal_jac=lambda x: hand.jac(x)[0])
+    p = Problem(x0, x0, N, Q=0.1 * np.eye(12), R=1e-4 * np.eye(6), Qf=0.01 * np.eye(12),
+                path=path, path_jac=jac, terminal_idx=tuple(range(6, 12)), uref=hold,
+                terminal_fn=goal, terminal_jac=goal_jac)
     return m, p, np.tile(x0, (N + 1, 1)), np.tile(hold, (N, 1)), Options(phases=20)
 
 
@@ -447,13 +473,14 @@ def mobile_manipulator():
     return m, p, xs, np.tile(hold, (N, 1)), Options(phases=10)
 
 
-SYSTEMS = {f.__name__: f for f in (acrobot, cart_double_pendulum, arm7, quadrotor3d, quadruped, quadruped_trot,
+SYSTEMS = {f.__name__: f for f in (acrobot, cart_double_pendulum, ur5e, quadrotor3d, quadruped, quadruped_trot,
                                    mobile_manipulator)}
 
 
 # Contacts need more care in float32: finite-difference steps for (positions, velocities,
 # controls), see MujocoWarp, and solver options that end stalled passes early.
 WARP_EPS = dict.fromkeys(["quadruped", "quadruped_trot"], (5e-5, 3e-3, 2e-2))
+WARP_EPS["ur5e"] = (2e-2, 2e-2, 1.0)  # small torques hardly move the arm, so rounding would dominate
 WARP_OPTIONS = {"quadruped": dict(phases=5, merge=True, max_inner=40)}
 
 
@@ -461,7 +488,7 @@ WARP_OPTIONS = {"quadruped": dict(phases=5, merge=True, max_inner=40)}
 VIEWS = {
     "acrobot": ((0, 0, 0), 5.5, 90, 0),
     "cart_double_pendulum": ((0, 0, 0), 3.2, 90, -8),
-    "arm7": ((0.2, -0.1, 0.6), 2.4, 60, -15),
+    "ur5e": ((0.25, -0.02, 0.36), 1.75, 145, -22),
     "quadrotor3d": ((2, 0, 1), 5, 90, -89),
     "quadruped": ((0, 0, 0.32), 2.6, 125, -15),
     "quadruped_trot": ((0.6, 0, 0.3), 3.6, 110, -12),
@@ -530,7 +557,7 @@ def main():
         film(model, r.xs, args.film)
     if args.video:
         path = closed[::6, :3] if args.system == "quadrotor3d" else ()
-        goal = None if args.system in ("arm7", "mobile_manipulator") else p.goal  # their goal is a point
+        goal = None if args.system in ("ur5e", "mobile_manipulator") else p.goal  # their goal is a point
         save_video(model, closed, args.video, *VIEWS[args.system],
                    decorate=lambda scene, _: add_path(scene, path), goal=goal)
 

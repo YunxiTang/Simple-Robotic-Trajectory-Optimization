@@ -61,7 +61,7 @@ Green is the goal, red arrows are pushes, and the skeleton is the recorded perso
 
 <table>
   <tr>
-    <td align="center"><img src="hm_ddp/docs/gifs/arm7.gif" width="260" alt="7-joint arm around a ball"><br><sub>7-joint arm around a ball</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/ur5e.gif" width="260" alt="UR5e reaches around a ball"><br><sub>UR5e reaches around a ball</sub></td>
     <td align="center"><img src="hm_ddp/docs/gifs/mobile_manipulator.gif" width="260" alt="TidyBot carries a cup to a table"><br><sub>TidyBot carries a cup to a table</sub></td>
   </tr>
 </table>

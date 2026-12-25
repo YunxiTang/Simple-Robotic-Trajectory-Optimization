@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from hm_ddp import HMDDP, MujocoCPU
-from hm_ddp.examples.systems import FEET, SYSTEMS, replay
+from hm_ddp.examples.systems import FEET, SYSTEMS, UR5E_TARGET, replay
 from hm_ddp.penalty import AugmentedBarrier
 
 
@@ -21,6 +21,8 @@ def test_system_converges_and_replays(name):
         assert_trots(model, r.xs)
     if name == "mobile_manipulator":
         assert_carries(model, r.xs)
+    if name == "ur5e":
+        assert_reaches(model, r.xs)
 
 
 def assert_trots(model, xs):
@@ -55,8 +57,26 @@ def assert_carries(model, xs):
     np.testing.assert_allclose(d.site_xpos[cup[0]], [4.3, 1.2, 0.91], atol=1e-6)
 
 
+def assert_reaches(model, xs):
+    """The real shapes clear the ball, the floor and each other, and the tool ends at the target, pointing down."""
+    d, ball, floor = mujoco.MjData(model), model.geom("ball").id, model.geom("floor").id
+    robot = [g for g in range(model.ngeom) if model.geom_bodyid[g] and model.geom_group[g] in (2, 3)]
+    solid = [g for g in robot if model.geom_group[g] == 3]  # the capsules, not the meshes
+    body = model.geom_bodyid
+    pairs = [(g, ball) for g in robot] + [(g, floor) for g in solid if body[g] > model.body("shoulder_link").id]
+    pairs += [(a, b) for a in solid for b in solid if body[b] - body[a] > 1]
+    assert len(robot) == 29 and len(pairs) > 50
+    for x in xs[::2]:
+        d.qpos[:] = x[: model.nq]
+        mujoco.mj_forward(model, d)
+        assert min(mujoco.mj_geomDistance(model, d, a, b, 0.1, None) for a, b in pairs) > 0.005
+    tip, wrist = d.site("attachment_site").xpos, d.site("wrist3").xpos
+    np.testing.assert_allclose(tip, UR5E_TARGET, atol=1e-6)
+    np.testing.assert_allclose(tip - wrist, [0, 0, -0.1], atol=1e-6)
+
+
 def test_merge_closes_gaps():
-    model, p, xs, us, options = SYSTEMS["arm7"]()
+    model, p, xs, us, options = SYSTEMS["ur5e"]()
     dyn = MujocoCPU(model)
     solver = HMDDP(dyn, p, options)
     x, u, gaps = solver.initialize(xs + 0.01, us)
@@ -69,11 +89,11 @@ def test_merge_closes_gaps():
     # unstable feedback: the simulation strays far away, so the phases are kept
     solver._set_phases(options.phases)
     x, u, _ = solver.initialize(xs + 0.01, us)
-    K[:, :, :7] = 1e4 * np.eye(7)
+    K[:, :, :6] = 1e4 * np.eye(6)
     assert solver._merge(x, u, K, pen) is None and len(solver.starts) == options.phases
 
 
 def test_diverging_guess_is_reported():
-    model, p, xs, us, options = SYSTEMS["arm7"]()
+    model, p, xs, us, options = SYSTEMS["ur5e"]()
     with pytest.raises(ValueError, match="diverges"):
         HMDDP(MujocoCPU(model), p, options).solve(xs, us + 1e5)

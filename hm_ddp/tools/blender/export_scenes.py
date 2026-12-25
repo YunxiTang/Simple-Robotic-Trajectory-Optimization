@@ -25,7 +25,7 @@ from hm_ddp.examples import systems
 STROBE = {
     "acrobot": (6, (0.25, 1.0)),
     "cart_double_pendulum": (6, (0.3, 1.0)),
-    "arm7": (5, (0.0, 1.0)),
+    "ur5e": (5, (0.0, 1.0)),
     "quadrotor3d": (7, (0.0, 1.0)),
     "quadruped_trot": (4, (0.0, 1.0)),
     "g1_mpc": (5, (0.0, 1.0)),
@@ -51,7 +51,7 @@ def solve(name):
     r = HMDDP(dyn, p, options).solve(xs, us)
     print(f"{name}: {r.status} cost={r.cost:.4f} iterations={len(r.history)}", flush=True)
     closed = systems.replay(model, p.x0, r.us, r.xs, r.K, dyn.space)
-    goal = None if name == "arm7" else p.goal
+    goal = None if name == "ur5e" else p.goal
     return model, closed, goal, systems.VIEWS[name]
 
 

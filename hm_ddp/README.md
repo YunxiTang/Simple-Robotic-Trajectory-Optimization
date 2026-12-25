@@ -84,15 +84,23 @@ The planar quadrotor is a separate example: `uv run python -m hm_ddp.examples.pl
 
 <table>
   <tr>
-    <td align="center"><img src="docs/gifs/arm7.gif" width="260" alt="7-joint arm around a ball"><br><sub>7-joint arm around a ball</sub></td>
+    <td align="center"><img src="docs/gifs/ur5e.gif" width="260" alt="UR5e reaches around a ball"><br><sub>UR5e reaches around a ball</sub></td>
     <td align="center"><img src="docs/gifs/mobile_manipulator.gif" width="260" alt="TidyBot carries a cup to a table"><br><sub>TidyBot carries a cup to a table</sub></td>
   </tr>
 </table>
 
 | System | States, inputs, steps | Task | Cost | Iterations |
 | --- | --- | --- | --- | --- |
-| `arm7` | 14, 7, 200 | reach a point around a ball, torque and joint limits | 0.2158 | 53 |
+| `ur5e` | 12, 6, 200 | UR5e reaches a point around a ball, tool down at the end | 0.1993 | 51 |
 | `mobile_manipulator` | 20, 10, 300 | TidyBot carries a cup to another table | 0.3316 | 240 |
+
+The arm is Universal Robots' UR5e from MuJoCo Menagerie
+(`examples/assets/universal_robots_ur5e`; BSD-3-Clause), with its real masses, joint limits,
+torque limits (150 N m, and 28 N m at the wrist) and speed limit (180 degrees per second).
+It is driven by joint torques, not by Menagerie's position controllers. The direct path
+would go through the ball; the solver finds one that clears it by about 1 cm in 2 s. The
+solver only checks points on the forearm and wrist against the ball. A test checks the real
+shapes against the ball, the floor and each other.
 
 The mobile manipulator is Stanford's TidyBot from MuJoCo Menagerie
 (`examples/assets/stanford_tidybot`; MIT, with BSD-licensed arm and gripper): a base that

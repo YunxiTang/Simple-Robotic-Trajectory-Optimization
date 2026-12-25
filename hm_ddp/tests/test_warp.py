@@ -84,8 +84,8 @@ def test_contact_jacobian_needs_a_small_position_step():
 
 
 def test_arm_then_polish():
-    model, p, xs, us, options = systems.arm7()
-    r = HMDDP(MujocoWarp(model), p, options).solve(xs, us)
+    model, p, xs, us, options = systems.ur5e()
+    r = HMDDP(MujocoWarp(model, eps=systems.WARP_EPS["ur5e"]), p, options).solve(xs, us)
     assert r.converged
     q = HMDDP(MujocoCPU(model, nthread=2), p, options).solve(r.xs, r.us, r.penalty)
     assert q.converged and len(q.history) < 10
