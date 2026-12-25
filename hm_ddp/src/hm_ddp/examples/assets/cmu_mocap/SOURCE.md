@@ -4,6 +4,8 @@
 | `64_01.bvh` | golf: swing | `golf` |
 | `02_06.bvh` | bend over, scoop up, rise, lift arm | `scoop` |
 | `14_10.bvh` | wash windows | `wash` |
+| `55_02.bvh` | lambada dance | `lambada` |
+| `93_03.bvh` | charleston_01 | `charleston` |
 
 These are unmodified files from
 Bruce Hahne's BVH conversion of the CMU Graphics Lab Motion Capture Database, downloaded

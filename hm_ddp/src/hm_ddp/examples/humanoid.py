@@ -78,12 +78,14 @@ def g1(soft=True, timestep=0.01):
     return spec.compile()
 
 
-def limb_distances(model):
-    """Distances between the legs, and between each forearm or hand and its thigh."""
+def limb_distances(model, hips=False):
+    """Distances between the legs, and between each forearm or hand and its thigh.
+    ``hips`` adds those between each forearm or hand and its hip."""
     capsules = {}
     for s in ("left", "right"):
         capsules |= {
             f"{s} thigh": (f"{s}_hip_yaw_link", (0, 0, -0.03), (-0.07, 0, -0.18), 0.055),
+            f"{s} hip": (f"{s}_hip_roll_link", (0.005, 0, 0.03), (0.027, 0, -0.1), 0.058),
             f"{s} shin": (f"{s}_knee_link", (0.01, 0, 0), (0, 0, -0.29), 0.045),
             f"{s} foot": (f"{s}_ankle_roll_link", (-0.03, 0, -0.01), (0.105, 0, -0.01), 0.038),
             f"{s} forearm": (f"{s}_elbow_link", (0, 0, -0.005), (0.18, 0, -0.01), 0.04),
@@ -91,6 +93,8 @@ def limb_distances(model):
     leg = ("thigh", "shin", "foot")
     pairs = [(f"left {a}", f"right {b}") for a in leg for b in leg]
     pairs += [(f"{s} {a}", f"{s} thigh") for s in ("left", "right") for a in ("forearm", "hand")]
+    if hips:
+        pairs += [(f"{s} {a}", f"{s} hip") for s in ("left", "right") for a in ("forearm", "hand")]
     return LimbDistances(model, capsules, pairs)
 
 
@@ -170,9 +174,9 @@ def walk_sketch(feet, dt, steps, length, swing=0.4, both=0.12, start=0.5, lift=0
     return pos, zmp
 
 
-def limb_limits(m, clearance=0.02, stiffness=100.0, fade=0.04):
+def limb_limits(m, clearance=0.02, stiffness=100.0, fade=0.04, hips=False):
     """The extra constraints for ``bounds`` that keep the limbs ``clearance`` [m] apart."""
-    apart = limb_distances(m)
+    apart = limb_distances(m, hips)
 
     # The barrier pushes even far from its limit, which would hold the arms away from
     # the body. Bending the constraint flat over ``fade`` [m] ends its effect there.

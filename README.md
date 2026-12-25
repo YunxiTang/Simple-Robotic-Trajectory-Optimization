@@ -17,7 +17,7 @@
 - **One solver for every task:** dynamics, torque, joint, obstacle and self-collision limits in one method.
 - **Runs in real time:** G1 replans its whole body every 20 ms, in about 14 ms on an 18-core Mac.
 - **Recovers from pushes:** while walking, G1 moves its footholds and takes extra steps.
-- **Follows people:** G1 repeats recorded human motions within its own limits.
+- **Follows people:** G1 repeats recorded human motions, even dances with steps and kicks, within its own limits.
 
 ## Quick start
 
@@ -27,7 +27,7 @@ Needs [uv](https://docs.astral.sh/uv/), and `ffmpeg` for videos.
 cd hm_ddp
 uv sync
 uv run python -m hm_ddp.examples.systems quadruped --video quadruped.mp4
-uv run python -m hm_ddp.examples.retarget golf --video golf.mp4
+uv run python -m hm_ddp.examples.retarget lambada --video lambada.mp4
 ```
 
 ## Tasks
@@ -103,6 +103,10 @@ Green is the goal, red arrows are pushes, and the skeleton is the recorded perso
     <td align="center"><img src="hm_ddp/docs/gifs/g1_golf.gif" width="260" alt="Golf swing"><br><sub>Golf swing</sub></td>
     <td align="center"><img src="hm_ddp/docs/gifs/g1_scoop.gif" width="260" alt="Scoop and lift"><br><sub>Scoop and lift</sub></td>
     <td align="center"><img src="hm_ddp/docs/gifs/g1_wash.gif" width="260" alt="Window washing"><br><sub>Window washing</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_lambada.gif" width="260" alt="Lambada"><br><sub>Lambada</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_charleston.gif" width="260" alt="Charleston"><br><sub>Charleston, at 80 % speed</sub></td>
   </tr>
 </table>
 

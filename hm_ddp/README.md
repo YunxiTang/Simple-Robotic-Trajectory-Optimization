@@ -267,21 +267,28 @@ G1 repeats recorded human motions.
     <td align="center"><img src="docs/gifs/g1_scoop.gif" width="260" alt="Scoop and lift"><br><sub>Scoop and lift</sub></td>
     <td align="center"><img src="docs/gifs/g1_wash.gif" width="260" alt="Window washing"><br><sub>Window washing</sub></td>
   </tr>
+  <tr>
+    <td align="center"><img src="docs/gifs/g1_lambada.gif" width="260" alt="Lambada"><br><sub>Lambada</sub></td>
+    <td align="center"><img src="docs/gifs/g1_charleston.gif" width="260" alt="Charleston"><br><sub>Charleston, at 80 % speed</sub></td>
+  </tr>
 </table>
 
 ```sh
 uv run python -m hm_ddp.examples.retarget golf --video golf.mp4
+uv run python -m hm_ddp.examples.retarget lambada --video lambada.mp4
 uv run python -m hm_ddp.examples.retarget reach_down --push 0 20
-uv run python -m hm_ddp.examples.retarget --bvh other.bvh --from 2 --to 5
+uv run python -m hm_ddp.examples.retarget --bvh other.bvh --from 2 --to 5  # and --steps if the feet move
 ```
 
-The six clips come from four recordings of the CMU motion capture database
+The eight clips come from six recordings of the CMU motion capture database
 (`examples/assets/cmu_mocap`, free to use). The code is in `examples/retarget.py`:
 
 1. **Fit.** Inverse kinematics matches G1 to the person frame by frame: the directions of the
    trunk, pelvis and arms, the height of the hips scaled to G1, both feet in place, the
    centre of mass over the feet, and arms and legs that do
    not touch. It ignores forces. Clips are eased in and out of rest.
+   For the dances, it first reads from the recording when and where each foot stands. The feet
+   stay flat in these places, and the centre of mass moves over the standing foot in time.
 2. **Plan.** MPC on the planning model gives a first valid motion, and the solver improves the
    whole motion at once, within the torque, joint and self-collision limits. It relies on 80 %
    of the friction.
@@ -296,22 +303,32 @@ The six clips come from four recordings of the CMU motion capture database
 | `golf` | 4.2 s | 0.507 to 0.314 | 39 s | 2.2 deg | 1.7 to 7.8 deg | 4 of 4 |
 | `scoop` | 3.3 s | 0.322 to 0.291 | 73 s | 1.9 deg | 1.9 to 2.0 deg | 3 of 4 |
 | `wash` | 4.5 s | 0.207 to 0.176 | 57 s | 0.9 deg | 1.2 to 2.7 deg | 4 of 4 |
+| `lambada` | 7.6 s | 0.315 to 0.299 | 111 s | 1.0 deg | 1.1 to 1.7 deg | 4 of 4 |
+| `charleston` | 4.9 s | 0.996 to 0.851 | 36 s | 2.3 deg | 2.5 to 3.7 deg | 3 of 4 |
 
 Each clip was run once without a push and with three single pushes: 10 and 20 N s sideways and
-10 N s forward. The robot fell once, in `scoop` with 20 N s; the errors leave that run out. In
+10 N s forward. The robot fell twice, in `scoop` and `charleston` with 20 N s; the errors leave
+those runs out. The dances use other cost weights, so do not compare their costs with the rest. In
 `golf`, 10 N s sideways during the backswing made it take a large step. The first
-three clips were planned at the same time, `golf` and `wash` together, and `scoop` alone.
+three clips were planned at the same time, `golf` and `wash` together, and `scoop` and
+`charleston` alone. `lambada` shared the computer with another plan.
 
 <details>
 <summary><b>Notes and limits</b></summary>
 
 - The skeleton in the videos shows the recorded joints, scaled to the size of the robot: blue is
   the person's left side and orange the right.
-- Both feet must stay flat on the floor. Steps, jumps and walking recordings are not supported. In
+- Standing feet stay flat on the floor, and one foot must always stand: no jumps. In
   `golf`, the person turns the right foot and lifts its heel at the end; G1 keeps it flat. There is
   no club, and `wash` has no window.
 - Even without a push, a foot slides up to 9 cm in `golf`, and `scoop` starts with the
   left wrist pressed up to 5 mm into the hip.
+- G1's ankles roll by only 15 degrees, so steps to the side shrink where they are too wide: in
+  `lambada`, to 40 % of the person's (scaled to G1). Steps forward keep their length. G1 also holds
+  its arms further from the body than the dancers do.
+- At full speed, G1 also completes the `charleston`, but a standing foot slides up to 21 cm
+  instead of 2 cm. A cartoon-like dance with deep lunges (`120_06`) made G1 fall at 60, 80 and 100 % speed.
+- The footholds of a dance are fixed: unlike in walking, G1 takes no extra steps after a push.
 - The fit matches directions, not places, so hands do not reach the same points as the person's:
   in `reach_down`, G1's hand stops 16 cm above the floor.
 - With contacts the solver rarely meets its strict stopping test. Planning stops once the motion
