@@ -1,4 +1,4 @@
-<h1 align="center">Simple Robotic Trajectory Optimization</h1>
+<h1 align="center">HM-DDP</h1>
 
 <p align="center">
   Trajectory optimization and model predictive control for robots, from a pendulum to a humanoid.<br>
