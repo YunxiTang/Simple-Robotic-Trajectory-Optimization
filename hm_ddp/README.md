@@ -86,6 +86,7 @@ The planar quadrotor is a separate example: `uv run python -m hm_ddp.examples.pl
   <tr>
     <td align="center"><img src="docs/gifs/ur5e.gif" width="260" alt="UR5e reaches around a ball"><br><sub>UR5e reaches around a ball</sub></td>
     <td align="center"><img src="docs/gifs/mobile_manipulator.gif" width="260" alt="TidyBot carries a cup to a table"><br><sub>TidyBot carries a cup to a table</sub></td>
+    <td align="center"><img src="docs/gifs/sharpa_cube.gif" width="260" alt="Sharpa hand turns a magic cube"><br><sub>Sharpa hand turns a magic cube</sub></td>
   </tr>
 </table>
 
@@ -120,6 +121,52 @@ solver chooses where the base stops and how the arm lifts and reaches.
 - The model has no torque limits for the base and no speed limits. The limits used
   for the base (150 N, 60 N m, 1 m/s) are assumptions.
 - The base and arm are driven by forces and torques, not by Menagerie's position controllers.
+
+</details>
+
+### Turning a cube in the hand
+
+```sh
+uv run python -m hm_ddp.examples.inhand left right forward back roll --video videos/sharpa_cube.mp4
+```
+
+A Sharpa Wave hand (22 joints, from MuJoCo Menagerie, `examples/assets/sharpa_wave`, Apache 2.0)
+turns a 57 mm, 90 g magic cube by 90 degrees and holds it in the target pose, shown by the small
+cube. Only the target is given, not which finger touches the cube when. The controls are joint
+targets for the model's own position controllers. The code is in `examples/inhand.py`.
+
+DDP alone gets stuck after about 10 degrees: the fingers have to let go and grip again, and each
+such step first looks worse. So the work is shared:
+
+1. **Search.** Every 50 ms, 512 random finger motions are simulated for 0.5 s from the current
+   state, and the best one is carried out.
+2. **Placement.** Within 10 degrees and 15 mm of the target, HM-DDP plans how the fingers move the
+   held cube to the exact pose, every 0.1 s for 2 s.
+
+Before a motion is carried out, the best candidates are simulated at a finer time step with less,
+normal and more friction. In the placement, HM-DDP's plans compete with a searched motion there.
+From the same 9 states near the target:
+
+| Placement by | Average error at the end | At the target (5 degrees, 10 mm) |
+| --- | --- | --- |
+| HM-DDP and search | 2.3 degrees, 4.1 mm | 9 of 9 |
+| HM-DDP | 3.3 degrees, 4.1 mm | 7 of 9 |
+| search | 4.3 degrees, 6.4 mm | 8 of 9 |
+| fingers kept still | 7.1 degrees, 9.7 mm | 1 of 9 |
+
+<details>
+<summary><b>How reliable it is, and what it leaves out</b></summary>
+
+- 11 of 20 tries end at the target: `forward` 4 of 4, `roll` 3 of 4, `left` and `right` 2 of 4, and
+  `back` 0 of 4 (its fifth try works). In the others the search gets stuck with the cube off
+  center. The program then starts again with another seed.
+- When the simulated robot differs from the planning model, 6 of 9 tries work with a cube that is 30 %
+  heavier, but only 1 of 9 with 30 % less friction.
+- It is not real time: a search takes about 60 ms on an 18-core Mac and a placement plan about
+  0.7 s, and the simulation waits for them.
+- The pose of the cube is known exactly. A real hand would have to measure it.
+- Following a found motion with `MPC` does not work: small differences in the timing of a contact
+  grow until the cube slips.
 
 </details>
 
@@ -402,7 +449,7 @@ robot fell even without a push.
 | `riccati.py` | Backward pass and linear rollout, compiled with Numba |
 | `solver.py` | `HMDDP`, `Options`, `Result` |
 | `mpc.py` | `MPC` |
-| `examples/` | Example systems, ANYmal and G1 walking, motion retargeting, a mobile manipulator, sensor noise and model errors, video output |
+| `examples/` | Example systems, ANYmal and G1 walking, motion retargeting, a mobile manipulator, turning a cube in a hand, sensor noise and model errors, video output |
 | `tools/blender/` | Blender (Cycles) snapshot renders of the examples ([README](tools/blender/README.md)) |
 | `docs/algorithm.md` | Description of the algorithm |
 
@@ -420,6 +467,8 @@ robot fell even without a push.
   host at every step, and the backward pass runs on the CPU.
 - With contacts, solutions depend on the options more than usual: different phase counts
   end in slightly different local optima.
+- The solver does not find by itself how to let go and grip again; `examples/inhand.py` uses a
+  random search for that.
 - The solver does not choose which feet step or when; the trot follows a given
   schedule. For G1, a separate rule moves the footholds, and the step times stay fixed.
 - A single plan is not a controller: with only the feedback gains of `quadruped_trot`, a

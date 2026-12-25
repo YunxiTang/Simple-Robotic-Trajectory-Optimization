@@ -89,7 +89,7 @@ def mpc_trot():
 def sharpa_cube():
     from hm_ddp.examples import inhand
 
-    r = inhand.turn(inhand.TARGETS["left"])
+    r = inhand.solve(inhand.TARGETS["left"])[0]
     angle = r.errors[0]  # to the target [deg]
     print(f"sharpa_cube: {'placed' if r.success else 'FAILED'}, errors {angle[-1]:.1f} deg "
           f"{r.errors[1][-1]:.1f} mm", flush=True)
