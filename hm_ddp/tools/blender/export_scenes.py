@@ -6,7 +6,7 @@ For each system, writes OUTDIR/<system>.json (posed geoms at a few strobe frames
 camera of the example's video) and OUTDIR/<system>_meshes.npz (mesh vertices and faces).
 Systems: the keys of STROBE. ``g1_mpc`` simulates the G1 walk under MPC with pushes of
 40 N s, with planning times ignored so that the figure does not depend on the machine.
-``g1_squat``, ``g1_reach_down``, ``g1_twist``, ``g1_golf``, ``g1_scoop`` and ``g1_wash`` plan a retargeted human motion and let the
+``g1_squat``, ``g1_reach_down``, ``g1_twist``, ``g1_golf``, ``g1_scoop``, ``g1_wash``, ``g1_lambada`` and ``g1_charleston`` plan a retargeted human motion and let the
 robot perform it under MPC, also with planning times ignored; their poses are spread
 sideways, since the robot stays in place.
 """
@@ -36,9 +36,12 @@ STROBE = {
     "g1_golf": (5, None),
     "g1_scoop": (5, None),
     "g1_wash": (5, None),
+    "g1_lambada": (5, None),
+    "g1_charleston": (5, None),
 }
 CLIPS = {"g1_squat": "squat", "g1_reach_down": "reach_down", "g1_twist": "twist",
-         "g1_golf": "golf", "g1_scoop": "scoop", "g1_wash": "wash"}
+         "g1_golf": "golf", "g1_scoop": "scoop", "g1_wash": "wash",
+         "g1_lambada": "lambada", "g1_charleston": "charleston"}
 SPREAD = {name: 0.75 for name in CLIPS}  # sideways distance between the poses [m]
 
 
@@ -66,12 +69,14 @@ def g1_walk():
     return model, xs, p.goal, view
 
 
-def key_frames(model, xs, window=40, most=5):
+def key_frames(model, xs, window=40, most=5, gap=0):
     """Start, each pose farthest from the start, the closest one between two of them, and end.
 
     With one farthest pose, the poses halfway to it and halfway back to the end are added. If that
     gives more than ``most`` poses, as in motions that do not return towards the start, the poses
     are picked instead one by one as far as possible from those picked, from the start and end.
+    With ``gap`` > 0, as for dances, whose poses repeat, they are always picked this way and at
+    least ``gap`` steps apart, so that they show the whole motion.
     """
     q = xs[:, 7 : model.nq]
     d = np.linalg.norm(q - q[0], axis=1)
@@ -83,19 +88,20 @@ def key_frames(model, xs, window=40, most=5):
     idx = [0, peaks[0]]
     for a, b in zip(peaks, peaks[1:]):
         idx += [a + int(np.argmin(d[a:b])), b]
-    if len(idx) + 1 <= most:
+    if len(idx) + 1 <= most and not gap:
         return np.array(idx + [len(d) - 1])
-    idx = [0, len(d) - 1]
+    idx, t = [0, len(d) - 1], np.arange(len(d))
     while len(idx) < most:
-        gap = np.min([np.linalg.norm(q - q[i], axis=1) for i in idx], axis=0)
-        idx.append(int(np.argmax(gap)))
+        far = np.min([np.linalg.norm(q - q[i], axis=1) for i in idx], axis=0)
+        far[np.min([np.abs(t - i) for i in idx], axis=0) < gap] = -1
+        idx.append(int(np.argmax(far)))
     return np.array(sorted(idx))
 
 
 def g1_clip(clip):
     """G1 performs a retargeted clip of ``examples/retarget.py`` under MPC."""
     from hm_ddp.examples.humanoid import g1
-    from hm_ddp.examples.retarget import GRIP, errors, perform, plan, retarget_problem
+    from hm_ddp.examples.retarget import DANCES, GRIP, errors, perform, plan, retarget_problem
     from hm_ddp.examples.uncertainty import different_robot
 
     model = different_robot(g1(), "torso_link", friction=GRIP)
@@ -106,7 +112,7 @@ def g1_clip(clip):
     print(f"g1_{clip}: {'done' if up else 'FELL'}, joints off by {errors(model, xs, ref)[0]:.1f} deg (RMS)",
           flush=True)
     view = (xs[0, 0], xs[0, 1], 0.5), 5.0, 180, -4  # from the front
-    return model, xs, None, view, key_frames(model, xs)
+    return model, xs, None, view, key_frames(model, xs, gap=len(xs) // 6 if clip in DANCES else 0)
 
 
 def geom_color(model, g):

@@ -26,11 +26,12 @@ Notes:
   retargeted motions are seen from the front.
 - The G1 walk ignores planning times, so the figure does not depend on how busy the
   machine is. With measured planning times on a busy machine, the walk can fall.
-- `g1_squat`, `g1_reach_down`, `g1_twist`, `g1_golf`, `g1_scoop` and `g1_wash` plan a retargeted human motion
+- `g1_squat`, `g1_reach_down`, `g1_twist`, `g1_golf`, `g1_scoop`, `g1_wash`, `g1_lambada` and `g1_charleston` plan a retargeted human motion
   (`examples/retarget.py`) and let the robot perform it under MPC, also ignoring planning
   times. `key_frames` picks the poses: the start, each pose farthest from the start, the
   closest one between two of those, and the end (one farthest pose also gets the poses
   halfway to it and halfway back; with more than five poses, five are picked as far apart as
-  possible instead, as for `g1_golf` and `g1_wash`). The poses are spread sideways (`SPREAD`) because the
+  possible instead, as for `g1_golf` and `g1_wash`; for the dances, always so and at least a sixth of
+  the clip apart). The poses are spread sideways (`SPREAD`) because the
   robot stays in place.
 - Strobe frames per system are set in `STROBE` in `export_scenes.py`.
