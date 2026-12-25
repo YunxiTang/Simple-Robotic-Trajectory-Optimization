@@ -29,6 +29,10 @@ Notes:
 - `quadruped` (stand up and twist) stays in place, so its poses are spread sideways.
   `mpc_trot` (not rendered by default) trots ANYmal 1.2 m under MPC with a 40 N s push
   sideways, also ignoring planning times.
+- `anymal_push` and `g1_push` (not rendered by default) show the `mpc_trot` and `g1_mpc`
+  runs around their pushes: poses at the times in `PUSHED`, each push as a red arrow at the
+  trunk, and for G1 the path of the pelvis on the floor in the orange of the paper's plots.
+  ANYmal is seen from high on the side, since seen from the front its poses hide each other.
 - `sharpa_cube` (not rendered by default) lets the Sharpa Wave hand turn a cube by 90 degrees
   and shows it at 0, 1/3 and 2/3 of the turn and at the end, side by side (`SHIFT`, since the
   hand is fixed to the world). It needs `examples/inhand.py`.

@@ -146,12 +146,36 @@ for g in spec["geoms"]:
         has_floor = True
     add_geom(g)
 
+path_rgb = [srgb_to_linear(c) for c in spec["path_rgb"]] if spec.get("path_rgb") else (0.6, 0.03, 0.03)
 for p in spec["path"]:
     me = primitive_mesh(SPHERE, [1])
     obj = bpy.data.objects.new("path", me)
     sc.collection.objects.link(obj)
     obj.matrix_world = Matrix.Translation(p) @ Matrix.Diagonal((0.025,) * 3 + (1,))
-    obj.data.materials.append(material((0.6, 0.03, 0.03), 1.0, "path"))
+    obj.data.materials.append(material(path_rgb, 1.0, "path"))
+
+# pushes: a shaft and a cone head, pointing from start to end
+for a in spec.get("arrows", []):
+    start, end = Vector(a["start"]), Vector(a["end"])
+    d = end - start
+    length, head, r = d.length, min(0.35 * d.length, 0.14), 0.022
+    rot = d.normalized().to_track_quat("Z", "Y").to_matrix().to_4x4()
+    mat = material([srgb_to_linear(c) for c in a["rgb"]], 1.0, "arrow")
+    for kind, size, at in ((CYLINDER, [r, (length - head) / 2], start + d.normalized() * (length - head) / 2),
+                           (None, None, end - d.normalized() * head / 2)):
+        if kind is None:  # head
+            bm = bmesh.new()
+            bmesh.ops.create_cone(bm, cap_ends=True, segments=48, radius1=2.6 * r, radius2=0, depth=head)
+            me = bpy.data.meshes.new("head")
+            bm.to_mesh(me)
+            bm.free()
+            me.shade_smooth()
+        else:
+            me = primitive_mesh(kind, size)
+        obj = bpy.data.objects.new("arrow", me)
+        sc.collection.objects.link(obj)
+        obj.matrix_world = Matrix.Translation(at) @ rot
+        obj.data.materials.append(mat)
 
 # ---- camera (MuJoCo free camera conventions, fovy 45) ----------------------
 c = spec["camera"]

@@ -7,6 +7,9 @@ camera of the example's video) and OUTDIR/<system>_meshes.npz (mesh vertices and
 Systems: the keys of STROBE. ``mpc_trot`` trots ANYmal C 1.2 m under MPC with a 40 N s push
 sideways, and ``g1_mpc`` simulates the G1 walk under MPC with pushes of
 40 N s, with planning times ignored so that the figure does not depend on the machine.
+``anymal_push`` and ``g1_push`` show the same two runs around the pushes, seen from the
+front (ANYmal from high on the side, since it is long): the poses at the times of ``PUSHED``,
+each push as an arrow, and for G1 the path of the pelvis on the floor up to the last pose.
 ``g1_squat``, ``g1_reach_down``, ``g1_twist``, ``g1_golf``, ``g1_scoop``, ``g1_wash``, ``g1_lambada`` and ``g1_charleston`` plan a retargeted human motion and let the
 robot perform it under MPC, also with planning times ignored; their poses are spread
 sideways, since the robot stays in place, as are those of ``quadruped`` (stand up and twist).
@@ -34,6 +37,8 @@ STROBE = {
     "mobile_manipulator": (5, (0.0, 1.0)),
     "sharpa_cube": (4, None),  # the cube turned by 0, 1/3, 2/3 of the way and at the end
     "g1_mpc": (5, (0.0, 1.0)),
+    "anymal_push": (4, None),  # poses at the times of PUSHED
+    "g1_push": (4, None),
     # retargeted clips: frames chosen by key_frames()
     "g1_squat": (5, None),
     "g1_reach_down": (5, None),
@@ -49,6 +54,13 @@ CLIPS = {"g1_squat": "squat", "g1_reach_down": "reach_down", "g1_twist": "twist"
          "g1_lambada": "lambada", "g1_charleston": "charleston"}
 SPREAD = {name: 0.75 for name in CLIPS} | {"quadruped": 0.8}  # sideways distance between the poses [m]
 SHIFT = {"sharpa_cube": (0.15, 0, 0)}  # the same for a robot fixed to the world, by moving its geoms [m]
+# push-recovery scenes: (run, times of the poses [s], camera (lookat, distance, azimuth, elevation),
+# whether to draw the path, which ANYmal's body would mostly hide)
+PUSHED = {
+    "anymal_push": ("mpc_trot", (0.4, 1.2, 2.4), ((0.75, 0.07, 0.15), 2.9, 90, -60), False),
+    "g1_push": ("g1_mpc", (1.6, 2.4, 3.4, 4.6), ((1.1, 0.2, 0.55), 4.2, 180, -30), True),
+}
+PUSH_RGB, PATH_RGB = (0.93, 0.27, 0.28), (0.96, 0.45, 0.19)  # the red and orange (run with pushes) of the paper's plots
 
 
 def solve(name):
@@ -73,7 +85,7 @@ def g1_walk():
     xs, _, _, up = h.walk(c, p, robot, pushes, extra_steps=800, latency=0.0)
     print(f"g1_mpc: {'walked' if up else 'FELL'} {xs[-1, 0] - xs[0, 0]:.2f} m", flush=True)
     view = (p.goal[0] / 2, 0, 0.65), 2 + 0.55 * p.goal[0], 125, -10
-    return model, xs, p.goal, view
+    return model, xs, p.goal, view, (dt, pushes)
 
 
 def mpc_trot():
@@ -85,7 +97,7 @@ def mpc_trot():
     pushes = [(round(1.0 / dyn.dt), np.r_[0, 40, 0])]
     xs, _, _, up = simulate(MPC(dyn, p, 40), fine_plant(model), p, pushes=pushes, latency=0.0)
     print(f"mpc_trot: {'walked' if up else 'FELL'} {xs[-1, 0] - xs[0, 0]:.2f} m", flush=True)
-    return model, xs, p.goal, ((0.6, 0, 0.3), 3.3, 145, -20)
+    return model, xs, p.goal, ((0.6, 0, 0.3), 3.3, 145, -20), (dyn.dt, pushes)
 
 
 def sharpa_cube():
@@ -201,13 +213,31 @@ def pose(model, data, qpos, alpha, kind, skip_static=False):
     return out
 
 
+def push_arrows(xs, dt, pushes, length=0.45, gap=0.12):
+    """An arrow towards the trunk at each push, at the trunk's position then."""
+    arrows = []
+    for t, f in pushes:
+        d = np.asarray(f, float) / np.linalg.norm(f)
+        end = xs[t, :3] - gap * d
+        arrows.append(dict(start=(end - length * d).tolist(), end=end.tolist(), rgb=PUSH_RGB))
+    return arrows
+
+
 def export(name, outdir):
+    path, arrows = [], []
     if name in CLIPS:
         model, xs, goal, view, idx = g1_clip(CLIPS[name])
     elif name == "sharpa_cube":
         model, xs, goal, view, idx = sharpa_cube()
+    elif name in PUSHED:
+        run, times, view, show_path = PUSHED[name]
+        model, xs, goal, _, (dt, pushes) = {"g1_mpc": g1_walk, "mpc_trot": mpc_trot}[run]()
+        idx = np.rint(np.array(times) / dt).astype(int)
+        trunk = xs[: idx[-1] + 1 : 6, :2]
+        path = np.c_[trunk, np.full(len(trunk), 0.02)].tolist() if show_path else []  # on the floor
+        arrows, goal = push_arrows(xs, dt, pushes), None
     else:
-        model, xs, goal, view = {"g1_mpc": g1_walk, "mpc_trot": mpc_trot}.get(name, lambda: solve(name))()
+        model, xs, goal, view, *_ = {"g1_mpc": g1_walk, "mpc_trot": mpc_trot}.get(name, lambda: solve(name))()
         n, (a, b) = STROBE[name]
         idx = np.rint(np.linspace(a, b, n) * (len(xs) - 1)).astype(int)
     data = mujoco.MjData(model)
@@ -223,7 +253,8 @@ def export(name, outdir):
         geoms += posed
     if goal is not None:
         geoms += pose(model, data, goal[: model.nq], 0.3, "goal", skip_static=True)
-    path = xs[::6, :3].tolist() if name == "quadrotor3d" else []
+    if name == "quadrotor3d":
+        path = xs[::6, :3].tolist()
     parts = x2_parts(model) if name == "quadrotor3d" else {}
     geoms = [g if g["mesh"] not in parts else dict(g, mesh=f"{g['mesh']}_{j}", rgba=rgba)
              for g in geoms for j, (_, rgba) in enumerate(parts.get(g["mesh"], [(None, None)]))]
@@ -237,7 +268,8 @@ def export(name, outdir):
     np.savez(outdir / f"{name}_meshes.npz", **meshes)
     lookat, distance, azimuth, elevation = view
     (outdir / f"{name}.json").write_text(json.dumps(dict(
-        geoms=geoms, path=path, camera=dict(lookat=list(map(float, lookat)), distance=float(distance),
+        geoms=geoms, path=path, path_rgb=PATH_RGB if name in PUSHED else None, arrows=arrows,
+        camera=dict(lookat=list(map(float, lookat)), distance=float(distance),
                                             azimuth=float(azimuth), elevation=float(elevation)))))
 
 
