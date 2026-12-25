@@ -118,9 +118,8 @@ Green is the goal, red arrows are pushes, and the skeleton is the recorded perso
 | Folder | Contents |
 | --- | --- |
 | [`hm_ddp/`](hm_ddp/README.md) | The solver, the MPC and all the tasks above |
-| `sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation (MATLAB) |
 
 The MATLAB solvers that `hm_ddp/` replaces (`ddp/`: basic, augmented Lagrangian and
-relaxed barrier DDP), the course material (`numerical_optimal_control/`), `tools/` and
-OptimTraj were removed. They are still in the git history, for example
-`git checkout 28c68c4 -- ddp`.
+relaxed barrier DDP), the course material (`numerical_optimal_control/`), the sum-of-squares
+code (`sum_of_squares/`), `tools/` and OptimTraj were removed. They are still in the git history,
+for example `git checkout 28c68c4 -- ddp` or `git checkout b79b9ea -- sum_of_squares`.
