@@ -1,7 +1,8 @@
 """State differences for models with free and ball joints.
 
-A state is [qpos, qvel] with ``nx = nq + nv`` entries. Perturbations live in the
-tangent space with ``ndx = 2 * nv`` entries. Conventions match MuJoCo's
+A state is [qpos, qvel, act] with ``nx = nq + nv + na`` entries, where ``act`` are the
+activations of actuators with their own dynamics (often none). Perturbations live in the
+tangent space with ``ndx = 2 * nv + na`` entries. Conventions match MuJoCo's
 ``mj_integratePos``: rotation perturbations are in the body frame, q * exp(w).
 All functions work on arrays with any leading batch dimensions.
 """
@@ -44,10 +45,8 @@ def log_jacobian(w):
 
 class StateSpace:
     def __init__(self, model: mujoco.MjModel):
-        if model.na:
-            raise NotImplementedError("Actuator activation states are not supported")
-        self.nq, self.nv = model.nq, model.nv
-        self.nx, self.ndx = model.nq + model.nv, 2 * model.nv
+        self.nq, self.nv, self.na = model.nq, model.nv, model.na
+        self.nx, self.ndx = model.nq + model.nv + model.na, 2 * model.nv + model.na
         self.quats, qi, vi = [], [], []  # quaternion (qpos, dof) addresses; plain entries
         for j in range(model.njnt):
             q, v, kind = model.jnt_qposadr[j], model.jnt_dofadr[j], model.jnt_type[j]
@@ -60,8 +59,8 @@ class StateSpace:
             else:
                 qi.append(q)
                 vi.append(v)
-        self.xi = np.array(qi + [self.nq + i for i in range(self.nv)])
-        self.di = np.array(vi + [self.nv + i for i in range(self.nv)])
+        self.xi = np.array(qi + [self.nq + i for i in range(self.nv + self.na)])
+        self.di = np.array(vi + [self.nv + i for i in range(self.nv + self.na)])
 
     def diff(self, x, x0):
         """The tangent vector d with x = integrate(x0, d)."""

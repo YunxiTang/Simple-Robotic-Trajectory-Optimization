@@ -268,8 +268,6 @@ def main():
     model, p, xs, us = walk_problem(args.steps, args.length)
     view = (p.goal[0] / 2, 0, 0.65), 2 + 0.55 * p.goal[0], 125, -10
     if args.plan:
-        while p.N % args.phases:
-            args.phases -= 1
         dyn, start = MujocoCPU(model, nthread=args.threads), time.perf_counter()
         r = HMDDP(dyn, p, Options(phases=args.phases, verbose=True)).solve(xs, us)
         seconds = time.perf_counter() - start

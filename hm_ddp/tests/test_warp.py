@@ -90,3 +90,26 @@ def test_arm_then_polish():
     q = HMDDP(MujocoCPU(model, nthread=2), p, options).solve(r.xs, r.us, r.penalty)
     assert q.converged and len(q.history) < 10
     assert abs(r.cost - q.cost) < 1e-4
+
+
+def test_rollout_matches_cpu():
+    model, p, _, us, _ = systems.quadruped()
+    u = us[0] * np.random.default_rng(0).uniform(0.9, 1.1, size=(6, 10, 12))
+    cpu = MujocoCPU(model, nthread=2)
+    y = cpu.rollout(p.x0, u)
+    np.testing.assert_allclose(MujocoWarp(model).rollout(p.x0, u), y, atol=1e-4)
+    x = np.tile(p.x0, (6, 1))
+    for t in range(10):
+        x = cpu.step(x, u[:, t])
+    np.testing.assert_allclose(y[:, -1], x, atol=1e-10)
+
+
+def test_actuator_states_match_cpu():
+    model = mujoco.MjModel.from_xml_string("""
+    <mujoco><worldbody><body><joint name="x" type="slide"/><geom size="0.1" mass="1"/></body></worldbody>
+      <actuator><general joint="x" dyntype="filter" dynprm="0.2" gainprm="1"/></actuator></mujoco>""")
+    x, u = np.array([[0.1, 0.2, 0.3], [0, 0, 0]]), np.array([[1.0], [-1.0]])
+    cpu, warp = MujocoCPU(model, nthread=2), MujocoWarp(model)
+    np.testing.assert_allclose(warp.step(x, u), cpu.step(x, u), atol=1e-6)
+    for a, b in zip(warp.linearize(x, u), cpu.linearize(x, u)):
+        np.testing.assert_allclose(a, b, atol=1e-4)

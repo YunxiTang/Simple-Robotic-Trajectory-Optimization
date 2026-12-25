@@ -66,7 +66,7 @@ def test_terminal_multipliers_do_not_cycle(dyn, monkeypatch):
     assert r.converged and r.terminal_error < 1e-6
 
 
-def test_blocked_guess_is_reported_as_infeasible(dyn, monkeypatch):
+def test_restarts_get_past_a_blocked_guess(dyn, monkeypatch):
     """The straight-line guess passes between two obstacles that overlap."""
     p = scenario(
         monkeypatch,
@@ -74,5 +74,14 @@ def test_blocked_guess_is_reported_as_infeasible(dyn, monkeypatch):
         [4.40746291, 0.84101606, 0.19027023, 0.45626725, -0.21579884, 0],
         [2.58376812, 2.26039571, 0, 0, 0, 0],
     )
-    r = HMDDP(dyn, p, Options()).solve(*initial_guess(p))
+    r = HMDDP(dyn, p, Options(restarts=0)).solve(*initial_guess(p))
     assert r.status == "infeasible" and r.max_violation > 1e-3
+    r = HMDDP(dyn, p, Options()).solve(*initial_guess(p))
+    assert r.converged and r.restarts > 0 and r.max_violation < 1e-6
+
+
+def test_impossible_goal_is_reported_as_infeasible(dyn, monkeypatch):
+    p = scenario(monkeypatch, [[2.0, 2.0, 0.6], [3.0, 1.0, 0.5], [4.0, 2.0, 0.6]],
+                 [5.0, 2.5, 0.2, 0, 0, 0], [2.0, 1.6, 0, 0, 0, 0])  # inside the first obstacle
+    r = HMDDP(dyn, p, Options(restarts=2)).solve(*initial_guess(p))
+    assert r.status == "infeasible" and max(r.max_violation, r.terminal_error) > 1e-3

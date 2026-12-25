@@ -524,6 +524,19 @@ def replay(model, x0, us, xs=None, K=None, space=None):
     return np.array(out)
 
 
+def refine(model, p, r, options, impratio, threads=None):
+    """Solve again from the solution ``r`` with stiffer friction, in one stage for each ``impratio``.
+
+    Loaded feet creep less then, but solving with a high value from the start takes far longer.
+    Changes ``model``.
+    """
+    for value in impratio:
+        model.opt.impratio = value
+        r = HMDDP(MujocoCPU(model, nthread=threads), p, options).solve(r.xs, r.us)
+        print(f"impratio {value:g}: status={r.status} cost={r.cost:.5f} iterations={len(r.history)}")
+    return r
+
+
 def film(model, xs, filename, frames=6, size=(320, 320)):
     from PIL import Image
 
@@ -544,6 +557,8 @@ def main():
     ap.add_argument("--device")
     ap.add_argument("--threads", type=int)
     ap.add_argument("--polish", action="store_true", help="refine the result with the cpu backend")
+    ap.add_argument("--impratio", type=float, nargs="+", default=[], metavar="X",
+                    help="then refine with stiffer friction, e.g. 30 100 for quadruped_trot (cpu)")
     ap.add_argument("--film", metavar="PNG", help="save snapshots of the motion")
     ap.add_argument("--video", metavar="MP4", help="save a video of the replayed motion")
     args = ap.parse_args()
@@ -564,6 +579,9 @@ def main():
         print("polishing with float64 MuJoCo")
         dyn = MujocoCPU(model, nthread=args.threads)
         r = HMDDP(dyn, p, polish_options).solve(r.xs, r.us, r.penalty)
+    if args.impratio:
+        r = refine(model, p, r, polish_options, args.impratio, args.threads)
+        t1 = time.perf_counter() - t0
     closed = replay(model, p.x0, r.us, r.xs, r.K, dyn.space)
     drift = np.abs(dyn.space.diff(closed, r.xs)).max()
     print(f"{args.system}: status={r.status} cost={r.cost:.5f} violation={r.max_violation:.1e} "

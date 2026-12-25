@@ -43,6 +43,9 @@ Warp simulates in float32, so the solver relaxes its tolerances to about 1e-4 (t
 follow `dyn.precision`). `--polish` continues from that solution, including its
 multipliers, with float64 CPU MuJoCo and reaches 1e-6.
 
+`uv run --extra warp python tools/benchmark_gpu.py` times the simulation, the copies between
+CPU and GPU, and the backward pass, and saves the results to `benchmark_gpu.json`.
+
 </details>
 
 # Tasks
@@ -191,6 +194,11 @@ with torque motors, contacts only at the feet and simplified friction, see `anym
 For the trot, the gait timing, footholds and trunk speed are given as a kinematic sketch
 (`trot_sketch`). It serves as the guess and as the reference in the cost, passed as a
 trajectory in `Problem.xf`. The torques, contact forces and actual motion are optimized.
+
+Loaded feet creep about 15 cm in total, because MuJoCo's friction is soft. `--impratio 30 100`
+solves again with stiffer friction, starting from the solution: the feet then creep 6 to 10 cm,
+and the cost falls to 0.2345. This takes about five times as long as the first solve, but starting with
+the stiff friction takes longer still.
 
 ### Trot under MPC
 
@@ -447,20 +455,22 @@ robot fell even without a push.
 | `statespace.py` | State differences for free and ball joints (rotations) |
 | `problem.py` | Cost and constraints |
 | `riccati.py` | Backward pass and linear rollout, compiled with Numba |
-| `solver.py` | `HMDDP`, `Options`, `Result` |
+| `solver.py` | `HMDDP`, `Options`, `Result`, and restarts after getting stuck |
 | `mpc.py` | `MPC` |
 | `examples/` | Example systems, ANYmal and G1 walking, motion retargeting, a mobile manipulator, turning a cube in a hand, sensor noise and model errors, video output |
 | `tools/blender/` | Blender (Cycles) snapshot renders of the examples ([README](tools/blender/README.md)) |
+| `tools/benchmark_gpu.py` | Times the parts of the solver on a GPU |
 | `docs/algorithm.md` | Description of the algorithm |
 
 ## Limitations
 
-- `Result.status == "infeasible"` means the solver got stuck at an infeasible point
-  from that guess, not that no solution exists. Try a guess with another route.
+- `Result.status == "infeasible"` means that the solver got stuck at an infeasible point from
+  the guess and from 12 random changes of it (`Options.restarts`), not that no solution exists.
+  The restarts solve `quadrotor3d` with every phase count tried, but only about half of the time a
+  planar case that needs a long detour. They also make a hopeless problem take up to 13 times as long.
 - The first run takes about 2 s longer while Numba compiles; the result is cached.
-- Solutions are local. In the quadrotor example, 60 phases instead of 30 get stuck at an
-  infeasible point.
-- Models with actuator states are rejected.
+- Solutions are local: a restart only follows an infeasible result, not a poor one.
+- Models with plugin states or delays are rejected.
 - The Warp backend has only been run on Warp's CPU device. The CUDA path (which
   records the step as a graph) is untested.
 - With Warp, only the simulation runs on the GPU. States are copied to and from the
@@ -473,11 +483,12 @@ robot fell even without a push.
   schedule. For G1, a separate rule moves the footholds, and the step times stay fixed.
 - A single plan is not a controller: with only the feedback gains of `quadruped_trot`, a
   5 N s push makes the robot fall or stray. Use `MPC` for that.
-- Loaded feet creep about 13 to 15 cm in total over the 1.2 m trot, because MuJoCo's
-  friction is soft. A higher `impratio` reduces this but slows convergence a lot.
+- Loaded feet creep because MuJoCo's friction is soft, still by 6 to 10 cm over the 1.2 m trot
+  after refining it with `--impratio 30 100`.
 - On Warp, contact models need a smaller finite-difference step for positions
   (`eps=(5e-5, 3e-3, 2e-2)`). On Warp's CPU device, `quadruped` gets to the same cost as
   the CPU backend but does not meet the stop test, and `quadruped_trot` did not converge
   within 85 s. `mobile_manipulator`, which has no contacts, converged in about 100 s.
 - Solver warm starts are not carried between steps.
-- Constraint Jacobians are supplied by the user.
+- Constraint Jacobians that are not supplied come from finite differences, which is slow for
+  constraints that loop over the states, such as those with `SiteKinematics`.

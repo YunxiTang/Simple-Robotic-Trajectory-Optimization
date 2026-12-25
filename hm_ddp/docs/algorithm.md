@@ -29,14 +29,16 @@ $$
 
 - $f$ is one MuJoCo step of length $\Delta t$. The state is $x = [q_{\mathrm{pos}}, q_{\mathrm{vel}}]$.
 - $x^f$ is a goal state or a reference trajectory; $u^{\mathrm{ref}}$ is a constant or a trajectory.
-- The path constraints $c$ and their Jacobians $c_x, c_u$ are supplied by the user.
+- The path constraints $c$ are supplied by the user. Their Jacobians $c_x, c_u$ may be
+  supplied too; otherwise central differences are used (section 3).
 - The terminal equality $h$ is a selection of $x_N \ominus x^f_N$ (`terminal_idx`)
   followed by an optional user function `terminal_fn` with its Jacobian.
 
 ## 2. States with rotations (`statespace.py`)
 
-Free and ball joints carry unit quaternions, so the state has $n_x = n_q + n_v$ entries
-while perturbations live in a tangent space of $n_{dx} = 2 n_v$ entries. Two operations
+Free and ball joints carry unit quaternions, so the state has $n_x = n_q + n_v + n_a$ entries
+($n_a$ activations of actuators with their own dynamics, often none) while perturbations
+live in a tangent space of $n_{dx} = 2 n_v + n_a$ entries. Two operations
 replace $+$ and $-$:
 
 - $x \oplus d$ (`integrate`): adds $d$ to plain entries; for quaternions $q \cdot \exp(\omega)$
@@ -130,10 +132,22 @@ for i = 1 .. max_outer:
     viol = max(c, 0), term = |h(x_N)|, comp = max |λ c|
     if inner converged and max(viol, term, comp) < con_tol: return "converged"
     if max(viol, term) has not halved in `stall` iterations and is > stall_tol:
-        return "infeasible"            # stuck at an infeasible point from this guess
+        return "infeasible"            # stuck at an infeasible point from this guess: restart
     τ ← max(τ_min, τ_scale · τ)
 return "max_iterations"
 ```
+
+**Restarts.** An infeasible result usually means that the guess took a wrong route, e.g.
+between two obstacles that overlap. The solve then starts again from the original guess plus
+a smooth random motion, up to `restarts` times, and returns the first converged result:
+
+$$\delta q(s) = \sum_{k=1}^{3} \frac{a_k}{k} \sin(k \pi s),\qquad a_k \sim \sigma\,\mathcal N(0, 1)\ \text{for a random half of the joints},\qquad s = t / N,$$
+
+with matching velocities and $\sigma$ log-uniform in `restart_scale`, since neither the size
+nor the joints of a useful detour are known. Changes start from the guess and not from the
+infeasible point, from which they lead back to it. Restarts use at least 30 phases, because
+only the states at the phase starts carry the change. If all fail, the result with the
+smallest violation is returned as "infeasible", which is no proof that there is no solution.
 
 The returned `Result.penalty` holds $\lambda$, $\lambda_{\mathrm{eq}}$ and $\tau$, so a later
 solve can continue from it, e.g. to polish a float32 (Warp) solution with float64 CPU
@@ -143,8 +157,8 @@ MuJoCo.
 
 ### Phases and gaps
 
-The horizon of $N$ steps is split into $M$ equal **phases** (`Options.phases`; $N$ must
-be divisible by $M$). Each phase is simulated from its own start state, so the trajectory
+The horizon of $N$ steps is split into $M$ **phases** (`Options.phases`) of equal length,
+or differing by one step if $M$ does not divide $N$. Each phase is simulated from its own start state, so the trajectory
 may have **gaps** at the phase boundaries:
 
 $$g_t = f(x_t, u_t) \ominus x_{t+1},$$
@@ -323,3 +337,4 @@ apart (`examples/limbs.py`). These are applications of the solver, not part of i
 | `max_small` | 8 | small steps in a row before merging |
 | `merge` | None | merge stalled phases; None means float64 backends only |
 | `stall`, `stall_tol` | 5, 1e-3 | infeasibility detection |
+| `restarts`, `restart_scale`, `seed` | 12, (0.1, 2), 0 | new tries from changed guesses |

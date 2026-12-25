@@ -16,6 +16,9 @@ from .problem import Problem
 from .riccati import backward, linear_rollout
 
 
+RESTART_PHASES = 30  # at least this many after getting stuck
+
+
 @dataclass
 class Options:
     phases: int = 100
@@ -35,6 +38,9 @@ class Options:
     tau_min: float = 5e-7  # below con_tol, since tau bounds complementarity
     stall: int = 5  # give up after this many passes without halving the violation
     stall_tol: float = 1e-3  # ... if it is still above this
+    restarts: int = 12  # new tries after "infeasible", from randomly changed guesses
+    restart_scale: tuple = (0.1, 2.0)  # smallest and largest size of these changes, rad or m
+    seed: int = 0
     verbose: bool = False
 
 
@@ -50,6 +56,7 @@ class Result:
     penalty: AugmentedBarrier  # multipliers and tau, to continue from
     status: str  # "converged", "infeasible" (locally) or "max_iterations"
     history: list = field(default_factory=list)
+    restarts: int = 0  # how many were needed
 
     @property
     def converged(self) -> bool:
@@ -59,8 +66,8 @@ class Result:
 class HMDDP:
     def __init__(self, dyn: Dynamics, problem: Problem, options: Options | None = None):
         self.dyn, self.p, self.o = dyn, problem, options or Options()
-        if problem.N % self.o.phases:
-            raise ValueError("N must be divisible by the number of phases")
+        if not 1 <= self.o.phases <= problem.N:
+            raise ValueError("the number of phases must be between 1 and N")
         self._set_phases(self.o.phases)
         self.alphas = 0.5 ** np.arange(self.o.n_alphas)
         self.history = []
@@ -93,12 +100,17 @@ class HMDDP:
         gaps = np.zeros((A, N, space.ndx))
         x = x_starts
         with np.errstate(all="ignore"):
-            for j in range(self.steps):
-                t = self.starts + j
+            for j in range(self.lengths.max()):
+                on = slice(None) if j < self.lengths.min() else self.lengths > j
+                t, y = self.starts[on] + j, x[:, on]
                 u = us[t] + alphas[:, None, None] * k[t]
-                u = u + np.einsum("mij,amj->ami", K[t], space.diff(x, xs[t]))
-                X[:, t], U[:, t] = x, u
-                x = self.dyn.step(x.reshape(-1, nx), u.reshape(-1, nu)).reshape(A, M, nx)
+                u = u + np.einsum("mij,amj->ami", K[t], space.diff(y, xs[t]))
+                X[:, t], U[:, t] = y, u
+                y = self.dyn.step(y.reshape(-1, nx), u.reshape(-1, nu)).reshape(A, -1, nx)
+                if y.shape == x.shape:
+                    x = y
+                else:  # the longer phases take one more step
+                    x[:, on] = y
         X[:, -1] = x[:, -1]
         with np.errstate(all="ignore"):
             gaps[:, self.starts[1:] - 1] = space.diff(x[:, :-1], x_starts[:, 1:])
@@ -115,8 +127,8 @@ class HMDDP:
         return X[0], U[0], g[0]
 
     def _set_phases(self, phases):
-        self.steps = self.p.N // phases
-        self.starts = np.arange(phases) * self.steps
+        self.starts = np.arange(phases) * self.p.N // phases
+        self.lengths = np.diff(self.starts, append=self.p.N)  # these differ by at most one step
 
     def _merge(self, xs, us, K, pen):
         """Close all gaps by simulating with feedback from x0, then use one phase.
@@ -144,7 +156,7 @@ class HMDDP:
     def _expand(self, xs, us, pen):
         p, dt, space = self.p, self.dyn.dt, self.dyn.space
         _, d1, d2 = pen.ineq(p.path(xs[:-1], us))
-        cx, cu = p.path_jac(xs[:-1], us)
+        cx, cu = p.path_jacobian(xs[:-1], us, self.dyn)
         e = space.diff(xs, p.xf)
         if space.quats:
             J = space.diff_jac(e)
@@ -267,10 +279,52 @@ class HMDDP:
 
         Pass ``result.penalty`` along with ``result.xs, result.us`` to continue an
         earlier solve, e.g. to polish a float32 solution with a float64 backend.
+
+        If the solve gets stuck at an infeasible point, it starts again from the guess plus
+        a smooth random motion, up to ``Options.restarts`` times. If all of them fail, the
+        result with the smallest violation is returned.
         """
+        best = self._solve(xs_guess, us_guess, penalty, self.o.phases)
+        rng = np.random.default_rng(self.o.seed)
+        # The changes are in the states at the phase starts, so there have to be some
+        phases = max(self.o.phases, min(RESTART_PHASES, self.p.N))
+        for i in range(self.o.restarts):
+            if best.converged or (i == 0 and best.status != "infeasible"):
+                break
+            xs = self._shake(xs_guess, rng)
+            if self.o.verbose:
+                print(f"infeasible, restart {i + 1}")
+            try:
+                r = self._solve(xs, us_guess, None, phases)
+            except ValueError:  # the simulation diverges from there
+                continue
+            r.restarts = i + 1
+            if r.converged or max(r.max_violation, r.terminal_error) < max(
+                    best.max_violation, best.terminal_error):
+                best = r
+        return best
+
+    def _shake(self, xs, rng, waves=3):
+        """Add a smooth random motion of about half the joints, with matching velocities.
+
+        It starts and ends at zero. Its size varies widely, since the right one is not known,
+        and the other joints stay as guessed, since a detour rarely needs all of them.
+        """
+        N, space, w = self.p.N, self.dyn.space, np.pi * np.arange(1, waves + 1)
+        s = np.linspace(0, 1, N + 1)[:, None]
+        moved = rng.random(space.nv) < 0.5
+        moved[rng.integers(space.nv)] = True  # at least one
+        scale = np.exp(rng.uniform(*np.log(self.o.restart_scale))) * moved
+        a = scale * rng.normal(size=(waves, space.nv)) * np.pi / w[:, None]
+        d = np.zeros((N + 1, space.ndx))
+        d[:, : space.nv] = np.sin(s * w) @ a
+        d[:, space.nv : 2 * space.nv] = (np.cos(s * w) * w / (N * self.dyn.dt)) @ a
+        return space.integrate(xs, d)
+
+    def _solve(self, xs_guess, us_guess, penalty, phases) -> Result:
         o, p = self.o, self.p
         self.history = []
-        self._set_phases(o.phases)
+        self._set_phases(phases)
         xs, us, gaps = self.initialize(xs_guess, us_guess)
         pen = copy.deepcopy(penalty) or AugmentedBarrier(
             p.path(xs[:-1], us).shape, p.terminal(xs[-1], self.dyn).shape, o.tau0

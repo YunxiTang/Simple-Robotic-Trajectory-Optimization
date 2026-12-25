@@ -4,6 +4,8 @@ from typing import Callable
 import mujoco
 import numpy as np
 
+EPS = 1e-6  # finite-difference step of the constraint Jacobians
+
 
 @dataclass
 class Problem:
@@ -15,13 +17,14 @@ class Problem:
     ``xf`` is a goal state, or a reference trajectory (N+1, nx) whose last state is the
     goal. Likewise ``uref`` may be (nu,) or (N, nu).
 
-    State differences and state Jacobians use the tangent space (``ndx = 2 * nv``
+    State differences and state Jacobians use the tangent space (``ndx = 2 * nv + na``
     entries), which equals the plain state unless there are free or ball joints.
 
     ``path`` maps (..., nx), (..., nu) to (..., nc) and ``path_jac`` returns its
     Jacobians, (..., nc, ndx) and (..., nc, nu). The terminal constraint is
     ``(x_N - goal)[terminal_idx]`` followed by ``terminal_fn(x)``, whose Jacobian
-    ``terminal_jac(x)`` is (m, ndx).
+    ``terminal_jac(x)`` is (m, ndx). Without ``path_jac`` or ``terminal_jac``, finite
+    differences are used, which call the constraint ``2 * (ndx + nu)`` times as often.
     """
 
     x0: np.ndarray
@@ -31,7 +34,7 @@ class Problem:
     R: np.ndarray
     Qf: np.ndarray
     path: Callable
-    path_jac: Callable
+    path_jac: Callable | None = None
     terminal_idx: tuple[int, ...] = ()
     terminal_fn: Callable | None = None
     terminal_jac: Callable | None = None
@@ -49,6 +52,19 @@ class Problem:
         ef = e[..., -1, :]
         return 0.5 * dyn.dt * run.sum(-1) + 0.5 * np.einsum("...i,ij,...j->...", ef, self.Qf, ef)
 
+    def path_jacobian(self, xs, us, dyn):
+        """Jacobians of ``path`` at the nodes (N, nx), (N, nu)."""
+        if self.path_jac is not None:
+            return self.path_jac(xs, us)
+        # The directions come first, so that ``path`` may treat each time step differently
+        x, u, ndx = xs[None], us[None], dyn.space.ndx
+        dx, du = EPS * np.eye(ndx)[:, None], EPS * np.eye(dyn.nu)[:, None]
+        cx = self.path(dyn.space.integrate(x, dx), np.broadcast_to(u, (ndx, *us.shape)))
+        cx = cx - self.path(dyn.space.integrate(x, -dx), np.broadcast_to(u, (ndx, *us.shape)))
+        x = np.broadcast_to(x, (dyn.nu, *xs.shape))
+        cu = self.path(x, u + du) - self.path(x, u - du)
+        return np.moveaxis(cx, 0, -1) / (2 * EPS), np.moveaxis(cu, 0, -1) / (2 * EPS)
+
     def terminal(self, x, dyn):
         """Terminal constraint values for final states (..., nx)."""
         c = dyn.space.diff(x, self.goal)[..., list(self.terminal_idx)]
@@ -60,6 +76,11 @@ class Problem:
         J = dyn.space.diff_jac(dyn.space.diff(x, self.goal))[list(self.terminal_idx)]
         if self.terminal_jac is not None:
             J = np.concatenate([J, self.terminal_jac(x)])
+        elif self.terminal_fn is not None:
+            d = EPS * np.eye(dyn.space.ndx)
+            c = self.terminal_fn(dyn.space.integrate(x[None], d))
+            c = c - self.terminal_fn(dyn.space.integrate(x[None], -d))
+            J = np.concatenate([J, c.T / (2 * EPS)])
         return J
 
 
@@ -87,11 +108,11 @@ class SiteKinematics:
 
     def jac(self, x):
         """(..., nx) -> (..., nsite, 3, ndx)"""
-        nv = self.model.nv
-        out = np.zeros((int(np.prod(x.shape[:-1])), len(self.ids), 3, 2 * nv))
+        nv, ndx = self.model.nv, 2 * self.model.nv + self.model.na
+        out = np.zeros((int(np.prod(x.shape[:-1])), len(self.ids), 3, ndx))
         J = np.zeros((3, nv))
         for i in self._each(x, com=True):
             for s, sid in enumerate(self.ids):
                 mujoco.mj_jacSite(self.model, self.data, J, None, sid)
                 out[i, s, :, :nv] = J
-        return out.reshape(*x.shape[:-1], len(self.ids), 3, 2 * nv)
+        return out.reshape(*x.shape[:-1], len(self.ids), 3, ndx)

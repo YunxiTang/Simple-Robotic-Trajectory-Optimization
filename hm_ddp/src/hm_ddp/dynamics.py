@@ -57,7 +57,7 @@ def forward_difference(step, space, x, u, eps):
 
 
 class MujocoCPU:
-    """Float64 MuJoCo, multithreaded over the batch. State is [qpos, qvel]."""
+    """Float64 MuJoCo, multithreaded over the batch. State is [qpos, qvel, act]."""
 
     precision = float(np.finfo(float).eps)
     max_value = 1e6  # states or controls beyond this count as diverged
@@ -70,7 +70,7 @@ class MujocoCPU:
         model = copy.copy(model)
         model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_AUTORESET
         self.model = model
-        self.nx = model.nq + model.nv
+        self.nx = self.space.nx
         self.nu = model.nu
         self.dt = model.opt.timestep
         self.eps = eps
@@ -80,6 +80,19 @@ class MujocoCPU:
         self._pool = rollout.Rollout(nthread=nthread)
         # FULLPHYSICS is [time, qpos, qvel, act, ...]
         self._nstate = mujoco.mj_stateSize(model, mujoco.mjtState.mjSTATE_FULLPHYSICS)
+        if self._nstate != 1 + self.nx:
+            raise NotImplementedError("Plugin states and delays are not supported")
+
+    def rollout(self, x, us, models=None, substeps=1):
+        """States (B, T, nx) after each step, from ``x`` (nx) or (B, nx) under ``us`` (B, T, nu).
+
+        ``models`` simulates each row with its own model instead, e.g. with other friction, and
+        with ``substeps`` steps for each control. Diverged states are not marked.
+        """
+        state = np.zeros((len(us), self._nstate))
+        state[:, 1:] = x
+        out, _ = self._pool.rollout(models or self.model, self._data, state, np.repeat(us, substeps, axis=1))
+        return out[:, substeps - 1 :: substeps, 1:]
 
     def step(self, x, u):
         with np.errstate(invalid="ignore"):
