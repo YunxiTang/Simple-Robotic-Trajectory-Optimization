@@ -274,8 +274,8 @@ shooting zigzag forever with small gaps. When the inner loop stalls:
 
 1. Simulate from $x_0$ as one phase with the latest feedback gains and no feedforward
    ($\alpha = 0$): $u_t = \bar u_t + K_t (x_t \ominus \bar x_t)$. This closes all gaps.
-2. Accept if the objective rises by less than $10\,(1 + |\mathcal J|)$; otherwise keep
-   the phases.
+2. Accept if the objective rises by less than $0.1\,(1 + |\mathcal J|)$; otherwise keep
+   the phases. A legged robot often falls in this simulation, and must not be accepted then.
 3. Continue the inner solve with one phase (single shooting has no gaps to trade).
 
 Merging is on by default only for float64 backends (`Options.merge = None`), because it

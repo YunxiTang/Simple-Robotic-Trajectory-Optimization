@@ -220,6 +220,26 @@ It also reached the goal with 10 kg of extra trunk mass, or a friction coefficie
 0.35 instead of 0.8, neither known to the planner. The state is assumed to be measured
 perfectly, and the step schedule stays fixed.
 
+### Walk without a step schedule (experimental)
+
+```sh
+uv run python -m hm_ddp.examples.quadruped_walk --video walk.mp4
+uv run python -m hm_ddp.examples.quadruped_walk --seeds 21 23  # keeps the valid walk that slides least
+```
+
+Here nobody says which feet step or when. A random search simulates random steps and joint
+motions, 1,024 at a time, and follows the best. The step times and footholds of that walk
+become the reference for HM-DDP, which solves for the whole 4.5 s with friction made stiffer
+in stages. Seed 21 walks 0.93 m (`videos/quadruped_walk_improved.mp4`; the dots mark where each foot
+touched the floor). `videos/quadruped_walk.mp4` is an earlier version, from another seed and without
+the stages.
+
+- The feet still slide, by 12 to 22 cm each, clearly more than in the refined trot.
+- The solver stops at its iteration limit. The motion meets the constraints but is not optimal.
+- Only 2 of the 5 seeds tried (21 and 23, not 4, 12 and 22) gave a valid motion. The search walked
+  0.9 to 1.0 m with all five, but HM-DDP did not get the other three to meet the constraints.
+- It takes about 3 minutes per seed on an 18-core Mac.
+
 ## Humanoid walking: Unitree G1
 
 <table>
@@ -480,7 +500,8 @@ robot fell even without a push.
 - The solver does not find by itself how to let go and grip again; `examples/inhand.py` uses a
   random search for that.
 - The solver does not choose which feet step or when; the trot follows a given
-  schedule. For G1, a separate rule moves the footholds, and the step times stay fixed.
+  schedule, and `examples/quadruped_walk.py` gets one from a random search, which is not
+  reliable yet. For G1, a separate rule moves the footholds, and the step times stay fixed.
 - A single plan is not a controller: with only the feedback gains of `quadruped_trot`, a
   5 N s push makes the robot fall or stray. Use `MPC` for that.
 - Loaded feet creep because MuJoCo's friction is soft, still by 6 to 10 cm over the 1.2 m trot

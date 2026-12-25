@@ -241,6 +241,10 @@ LEG_TORQUE = 80.0  # the actuator force limit in the ANYmal model
 
 def anymal():
     """ANYmal C on a floor, with torque motors and contacts only at the feet."""
+    return anymal_spec().compile()
+
+
+def anymal_spec():
     spec = mujoco.MjSpec.from_file(str(ANYMAL))
     spec.option.timestep = 0.01
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
@@ -264,7 +268,7 @@ def anymal():
     spec.worldbody.add_camera(name="side", pos=[2, -2.4, 1.3], xyaxes=[0.77, 0.64, 0, -0.22, 0.27, 0.94])
     spec.add_texture(type=mujoco.mjtTexture.mjTEXTURE_SKYBOX, width=64, height=384,
                      builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT, rgb1=[.95, .97, 1], rgb2=[.6, .72, .85])
-    return spec.compile()
+    return spec
 
 
 def stance(m, trunk, feet, legs):

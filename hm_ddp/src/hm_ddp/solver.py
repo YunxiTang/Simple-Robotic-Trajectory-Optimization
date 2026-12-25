@@ -141,7 +141,8 @@ class HMDDP:
             xs[None, :1], xs, us, np.zeros_like(us), K, np.zeros(1)
         )
         before, after = self._objective(xs, us, pen), self._objective(X[0], U[0], pen)
-        if after - before < 10 * (1 + abs(before)):  # also false for NaN
+        # A loose limit would accept a robot that falls in that simulation. False for NaN too.
+        if after - before < 0.1 * (1 + abs(before)):
             return X[0], U[0], gaps[0]
         self._set_phases(len(starts))
         return None
