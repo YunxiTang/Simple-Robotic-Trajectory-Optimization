@@ -395,6 +395,8 @@ robot fell even without a push.
 | `solver.py` | `HMDDP`, `Options`, `Result` |
 | `mpc.py` | `MPC` |
 | `examples/` | Example systems, ANYmal and G1 walking, motion retargeting, a mobile manipulator, sensor noise and model errors, video output |
+| `tools/blender/` | Blender (Cycles) snapshot renders of the examples ([README](tools/blender/README.md)) |
+| `docs/algorithm.md` | Description of the algorithm |
 
 ## Limitations
 

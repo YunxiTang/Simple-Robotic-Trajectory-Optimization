@@ -1,0 +1,183 @@
+"""Solve the hm_ddp examples and export posed MuJoCo geoms for rendering in Blender.
+
+    cd hm_ddp && uv run python tools/blender/export_scenes.py OUTDIR [system ...]
+
+For each system, writes OUTDIR/<system>.json (posed geoms at a few strobe frames, the
+camera of the example's video) and OUTDIR/<system>_meshes.npz (mesh vertices and faces).
+Systems: the keys of STROBE. ``g1_mpc`` simulates the G1 walk under MPC with pushes of
+40 N s, with planning times ignored so that the figure does not depend on the machine.
+``g1_squat``, ``g1_reach_down``, ``g1_twist``, ``g1_golf``, ``g1_scoop`` and ``g1_wash`` plan a retargeted human motion and let the
+robot perform it under MPC, also with planning times ignored; their poses are spread
+sideways, since the robot stays in place.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+from hm_ddp import HMDDP, MujocoCPU
+from hm_ddp.examples import systems
+
+# (number of strobe frames, frame fraction range) per system
+STROBE = {
+    "acrobot": (6, (0.25, 1.0)),
+    "cart_double_pendulum": (6, (0.3, 1.0)),
+    "arm7": (5, (0.0, 1.0)),
+    "quadrotor3d": (7, (0.0, 1.0)),
+    "quadruped_trot": (4, (0.0, 1.0)),
+    "g1_mpc": (5, (0.0, 1.0)),
+    # retargeted clips: frames chosen by key_frames()
+    "g1_squat": (5, None),
+    "g1_reach_down": (5, None),
+    "g1_twist": (5, None),
+    "g1_golf": (5, None),
+    "g1_scoop": (5, None),
+    "g1_wash": (5, None),
+}
+CLIPS = {"g1_squat": "squat", "g1_reach_down": "reach_down", "g1_twist": "twist",
+         "g1_golf": "golf", "g1_scoop": "scoop", "g1_wash": "wash"}
+SPREAD = {name: 0.75 for name in CLIPS}  # sideways distance between the poses [m]
+
+
+def solve(name):
+    model, p, xs, us, options = systems.SYSTEMS[name]()
+    dyn = MujocoCPU(model)
+    r = HMDDP(dyn, p, options).solve(xs, us)
+    print(f"{name}: {r.status} cost={r.cost:.4f} iterations={len(r.history)}", flush=True)
+    closed = systems.replay(model, p.x0, r.us, r.xs, r.K, dyn.space)
+    goal = None if name == "arm7" else p.goal
+    return model, closed, goal, systems.VIEWS[name]
+
+
+def g1_walk():
+    from hm_ddp.examples import humanoid as h
+
+    model, p, xs, us = h.walk_problem(8, 0.25)
+    robot = h.different_robot(h.g1(soft=False, timestep=0.002), "torso_link", 0, 1, 1)
+    dt = model.opt.timestep
+    pushes = [(round(t / dt), (-1) ** i * np.r_[0, 40, 0]) for i, t in enumerate((1.6, 3.4))]
+    c = h.controller(model, p, None, 8, 0.25, 0.6)
+    xs, _, _, up = h.walk(c, p, robot, pushes, extra_steps=800, latency=0.0)
+    print(f"g1_mpc: {'walked' if up else 'FELL'} {xs[-1, 0] - xs[0, 0]:.2f} m", flush=True)
+    view = (p.goal[0] / 2, 0, 0.65), 2 + 0.55 * p.goal[0], 125, -10
+    return model, xs, p.goal, view
+
+
+def key_frames(model, xs, window=40, most=5):
+    """Start, each pose farthest from the start, the closest one between two of them, and end.
+
+    With one farthest pose, the poses halfway to it and halfway back to the end are added. If that
+    gives more than ``most`` poses, as in motions that do not return towards the start, the poses
+    are picked instead one by one as far as possible from those picked, from the start and end.
+    """
+    q = xs[:, 7 : model.nq]
+    d = np.linalg.norm(q - q[0], axis=1)
+    peaks = [t for t in range(len(d)) if d[t] > 0.5 * d.max() and d[t] == d[max(t - window, 0) : t + window + 1].max()]
+    if len(peaks) == 1:
+        t = peaks[0]
+        down, up = np.abs(d[:t] - d[t] / 2), np.abs(d[t:] - (d[t] + d[-1]) / 2)
+        return np.array([0, int(np.argmin(down)), t, t + int(np.argmin(up)), len(d) - 1])
+    idx = [0, peaks[0]]
+    for a, b in zip(peaks, peaks[1:]):
+        idx += [a + int(np.argmin(d[a:b])), b]
+    if len(idx) + 1 <= most:
+        return np.array(idx + [len(d) - 1])
+    idx = [0, len(d) - 1]
+    while len(idx) < most:
+        gap = np.min([np.linalg.norm(q - q[i], axis=1) for i in idx], axis=0)
+        idx.append(int(np.argmax(gap)))
+    return np.array(sorted(idx))
+
+
+def g1_clip(clip):
+    """G1 performs a retargeted clip of ``examples/retarget.py`` under MPC."""
+    from hm_ddp.examples.humanoid import g1
+    from hm_ddp.examples.retarget import GRIP, errors, perform, plan, retarget_problem
+    from hm_ddp.examples.uncertainty import different_robot
+
+    model = different_robot(g1(), "torso_link", friction=GRIP)
+    _, p, ref, _ = retarget_problem(clip, model=model)
+    motion = plan(p, MujocoCPU(model), model.actuator_forcerange[:, 1])
+    robot = g1(soft=False, timestep=0.002)
+    xs, _, _, up = perform(p, MujocoCPU(model, central=False), motion, robot, latency=0.0)
+    print(f"g1_{clip}: {'done' if up else 'FELL'}, joints off by {errors(model, xs, ref)[0]:.1f} deg (RMS)",
+          flush=True)
+    view = (xs[0, 0], xs[0, 1], 0.5), 5.0, 180, -4  # from the front
+    return model, xs, None, view, key_frames(model, xs)
+
+
+def geom_color(model, g):
+    m = model.geom_matid[g]
+    if m < 0:
+        return model.geom_rgba[g].tolist()
+    rgba = model.mat_rgba[m].copy()
+    tex = model.mat_texid[m]
+    tex = tex[tex >= 0]
+    if len(tex):  # textured: use the mean colour of the texture
+        t = tex[0]
+        a, n, c = model.tex_adr[t], model.tex_width[t] * model.tex_height[t], model.tex_nchannel[t]
+        pix = model.tex_data[a : a + n * c].reshape(n, c)[:, :3] / 255.0
+        rgba[:3] *= pix.mean(0)
+    return rgba.tolist()
+
+
+def pose(model, data, qpos, alpha, kind, skip_static=False):
+    data.qpos[:] = qpos
+    mujoco.mj_forward(model, data)
+    out = []
+    for g in range(model.ngeom):
+        if model.geom_group[g] > 2:
+            continue
+        rgba = geom_color(model, g)
+        if rgba[3] == 0:
+            continue
+        static = model.geom_bodyid[g] == 0
+        if static and skip_static:
+            continue
+        out.append(dict(
+            type=int(model.geom_type[g]), size=model.geom_size[g].tolist(),
+            pos=data.geom_xpos[g].tolist(), mat=data.geom_xmat[g].tolist(),
+            rgba=rgba, mesh=int(model.geom_dataid[g]), alpha=alpha, kind=kind, static=bool(static),
+        ))
+    return out
+
+
+def export(name, outdir):
+    if name in CLIPS:
+        model, xs, goal, view, idx = g1_clip(CLIPS[name])
+    else:
+        model, xs, goal, view = g1_walk() if name == "g1_mpc" else solve(name)
+        n, (a, b) = STROBE[name]
+        idx = np.rint(np.linspace(a, b, n) * (len(xs) - 1)).astype(int)
+    data = mujoco.MjData(model)
+    n, spread = len(idx), SPREAD.get(name, 0.0)
+    geoms = []
+    for i, t in enumerate(idx):
+        alpha = 1.0 if i == n - 1 else 0.25 + 0.5 * i / max(n - 1, 1)
+        q = xs[t, : model.nq].copy()
+        q[1] += (i - (n - 1) / 2) * spread
+        geoms += pose(model, data, q, alpha, "robot", skip_static=i > 0)
+    if goal is not None:
+        geoms += pose(model, data, goal[: model.nq], 0.3, "goal", skip_static=True)
+    path = xs[::6, :3].tolist() if name == "quadrotor3d" else []
+    meshes = {}
+    for m in {g["mesh"] for g in geoms if g["type"] == mujoco.mjtGeom.mjGEOM_MESH}:
+        v0, nv = model.mesh_vertadr[m], model.mesh_vertnum[m]
+        f0, nf = model.mesh_faceadr[m], model.mesh_facenum[m]
+        meshes[f"v{m}"] = model.mesh_vert[v0 : v0 + nv]
+        meshes[f"f{m}"] = model.mesh_face[f0 : f0 + nf]
+    np.savez(outdir / f"{name}_meshes.npz", **meshes)
+    lookat, distance, azimuth, elevation = view
+    (outdir / f"{name}.json").write_text(json.dumps(dict(
+        geoms=geoms, path=path, camera=dict(lookat=list(map(float, lookat)), distance=float(distance),
+                                            azimuth=float(azimuth), elevation=float(elevation)))))
+
+
+if __name__ == "__main__":
+    out = Path(sys.argv[1])
+    out.mkdir(parents=True, exist_ok=True)
+    for name in sys.argv[2:] or STROBE:
+        export(name, out)
