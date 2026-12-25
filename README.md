@@ -1,27 +1,119 @@
-# Simple Robotic Trajectory Optimization
+<h1 align="center">Simple Robotic Trajectory Optimization</h1>
 
-Trajectory optimization and optimal control for robotic systems. The main part is
-`hm_ddp/`, a constrained multiple-shooting DDP solver in Python on MuJoCo, with model
-predictive control for walking robots.
+<p align="center">
+  Trajectory optimization and model predictive control for robots, from a pendulum to a humanoid.<br>
+  One constrained multiple-shooting DDP solver, in Python on MuJoCo.
+</p>
 
-## Python examples (`hm_ddp/`)
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#tasks">Tasks</a> ·
+  <a href="hm_ddp/README.md">Documentation</a> ·
+  <a href="hm_ddp/docs/algorithm.md">Algorithm</a>
+</p>
 
-| | | |
-| :-: | :-: | :-: |
-| <img src="hm_ddp/docs/gifs/acrobot.gif" width="270" alt="Acrobot swing-up"><br>Acrobot swing-up | <img src="hm_ddp/docs/gifs/cart_double_pendulum.gif" width="270" alt="Double pendulum on a cart"><br>Double pendulum on a cart | <img src="hm_ddp/docs/gifs/planar_quadrotor.gif" width="270" alt="Planar quadrotor"><br>Planar quadrotor |
-| <img src="hm_ddp/docs/gifs/quadrotor3d.gif" width="270" alt="3D quadrotor between pillars"><br>3D quadrotor between pillars | <img src="hm_ddp/docs/gifs/arm7.gif" width="270" alt="7-joint arm around a ball"><br>7-joint arm around a ball | <img src="hm_ddp/docs/gifs/quadruped.gif" width="270" alt="ANYmal stands up and twists"><br>ANYmal stands up and twists |
-| <img src="hm_ddp/docs/gifs/quadruped_trot.gif" width="270" alt="ANYmal trots, one long plan"><br>ANYmal trots, one long plan | <img src="hm_ddp/docs/gifs/mpc_trot.gif" width="270" alt="ANYmal under MPC, pushed with 40 N s"><br>ANYmal under MPC, pushed with 40 N s | <img src="hm_ddp/docs/gifs/g1_mpc.gif" width="270" alt="Unitree G1 under MPC, pushed with 40 N s"><br>Unitree G1 under MPC, pushed with 40 N s |
-| <img src="hm_ddp/docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s | <img src="hm_ddp/docs/gifs/mobile_manipulator.gif" width="270" alt="TidyBot carries a cup to a table"><br>TidyBot carries a cup to a table | <img src="hm_ddp/docs/gifs/g1_squat.gif" width="270" alt="G1 repeats a recorded squat"><br>G1 repeats a recorded squat |
-| <img src="hm_ddp/docs/gifs/g1_reach_down.gif" width="270" alt="G1 repeats a recorded reach to the foot"><br>G1 repeats a recorded reach to the foot | <img src="hm_ddp/docs/gifs/g1_twist.gif" width="270" alt="G1 repeats recorded trunk twists"><br>G1 repeats recorded trunk twists |  |
+## Highlights
 
-Green is the goal, red arrows are pushes, and the skeleton is the recorded person. See the [hm_ddp README](hm_ddp/README.md) for how to run them.
+- **One solver for every task:** dynamics, torque, joint, obstacle and self-collision limits in one method.
+- **Runs in real time:** G1 replans its whole body every 20 ms, in about 14 ms on an 18-core Mac.
+- **Recovers from pushes:** while walking, G1 moves its footholds and takes extra steps.
+- **Follows people:** G1 repeats recorded human motions within its own limits.
 
-## Layout
+## Quick start
+
+Needs [uv](https://docs.astral.sh/uv/), and `ffmpeg` for videos.
+
+```sh
+cd hm_ddp
+uv sync
+uv run python -m hm_ddp.examples.systems quadruped --video quadruped.mp4
+uv run python -m hm_ddp.examples.retarget golf --video golf.mp4
+```
+
+## Tasks
+
+Green is the goal, red arrows are pushes, and the skeleton is the recorded person
+(blue: left side, orange: right side).
+
+### Classic control
+
+<table>
+  <tr>
+    <td align="center"><img src="hm_ddp/docs/gifs/acrobot.gif" width="260" alt="Acrobot swing-up"><br><sub>Acrobot swing-up</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/cart_double_pendulum.gif" width="260" alt="Double pendulum on a cart"><br><sub>Double pendulum on a cart</sub></td>
+  </tr>
+</table>
+
+[How it works and results](hm_ddp/README.md#classic-control)
+
+### Flight
+
+<table>
+  <tr>
+    <td align="center"><img src="hm_ddp/docs/gifs/planar_quadrotor.gif" width="260" alt="Planar quadrotor"><br><sub>Planar quadrotor</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/quadrotor3d.gif" width="260" alt="3D quadrotor between pillars"><br><sub>3D quadrotor between pillars</sub></td>
+  </tr>
+</table>
+
+[How it works and results](hm_ddp/README.md#flight)
+
+### Manipulation
+
+<table>
+  <tr>
+    <td align="center"><img src="hm_ddp/docs/gifs/arm7.gif" width="260" alt="7-joint arm around a ball"><br><sub>7-joint arm around a ball</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/mobile_manipulator.gif" width="260" alt="TidyBot carries a cup to a table"><br><sub>TidyBot carries a cup to a table</sub></td>
+  </tr>
+</table>
+
+[How it works and results](hm_ddp/README.md#manipulation)
+
+### Quadruped: ANYmal C
+
+<table>
+  <tr>
+    <td align="center"><img src="hm_ddp/docs/gifs/quadruped.gif" width="260" alt="Stand up and twist"><br><sub>Stand up and twist</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/quadruped_trot.gif" width="260" alt="Trot, one long plan"><br><sub>Trot, one long plan</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/mpc_trot.gif" width="260" alt="Trot under MPC, 40 N s push"><br><sub>Trot under MPC, 40 N s push</sub></td>
+  </tr>
+</table>
+
+[How it works and results](hm_ddp/README.md#quadruped-anymal-c)
+
+### Humanoid walking: Unitree G1
+
+<table>
+  <tr>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_mpc.gif" width="260" alt="Walk under MPC, 40 N s push"><br><sub>Walk under MPC, 40 N s push</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_errors.gif" width="260" alt="Noise, payload, slippery floor, weak motors, 20 N s push"><br><sub>Noise, payload, slippery floor, weak motors, 20 N s push</sub></td>
+  </tr>
+</table>
+
+[How it works and results](hm_ddp/README.md#humanoid-walking-unitree-g1)
+
+### Motion tracking: Unitree G1
+
+<table>
+  <tr>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_squat.gif" width="260" alt="Squat"><br><sub>Squat</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_reach_down.gif" width="260" alt="Reach to the foot"><br><sub>Reach to the foot</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_twist.gif" width="260" alt="Trunk twists"><br><sub>Trunk twists</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_golf.gif" width="260" alt="Golf swing"><br><sub>Golf swing</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_scoop.gif" width="260" alt="Scoop and lift"><br><sub>Scoop and lift</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/g1_wash.gif" width="260" alt="Window washing"><br><sub>Window washing</sub></td>
+  </tr>
+</table>
+
+[How it works and results](hm_ddp/README.md#motion-tracking-unitree-g1)
+
+## Repository
 
 | Folder | Contents |
 | --- | --- |
-| `hm_ddp/` | Unified constrained multiple-shooting DDP on MuJoCo ([README](hm_ddp/README.md)) |
-| `sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation |
+| [`hm_ddp/`](hm_ddp/README.md) | The solver, the MPC and all the tasks above |
+| `sum_of_squares/` | Sum-of-squares programming and region-of-attraction estimation (MATLAB) |
 
 The MATLAB solvers that `hm_ddp/` replaces (`ddp/`: basic, augmented Lagrangian and
 relaxed barrier DDP), the course material (`numerical_optimal_control/`), `tools/` and

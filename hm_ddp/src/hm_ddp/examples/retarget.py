@@ -17,15 +17,18 @@ import mujoco
 import numpy as np
 
 from hm_ddp import HMDDP, MPC, MujocoCPU, Options, Problem
-from hm_ddp.examples.humanoid import FEET, SOLE, Kinematics, g1, limb_limits
+from hm_ddp.examples.humanoid import FEET, SOLE, Kinematics, g1, limb_distances, limb_limits
 from hm_ddp.examples.mpc_trot import simulate
 from hm_ddp.examples.systems import bounds
 from hm_ddp.examples.uncertainty import different_robot
 from hm_ddp.examples.video import add_geom, push_arrows, save_video
 from hm_ddp.statespace import StateSpace, quat_log
 
-DATA = Path(__file__).parent / "assets" / "cmu_mocap" / "13_29.bvh"
-CLIPS = {"squat": (31.4, 34.8), "reach_down": (15.2, 18.1), "twist": (4.0, 7.8)}  # seconds
+DATA = Path(__file__).parent / "assets" / "cmu_mocap"
+# Recording, start and end [s], and the direction that the person faces [deg]
+CLIPS = {"squat": ("13_29", 31.4, 34.8, 0), "reach_down": ("13_29", 15.2, 18.1, 0), "twist": ("13_29", 4.0, 7.8, 0),
+         "golf": ("64_01", 0.3, 4.0, 89),
+         "scoop": ("02_06", 8.4, 11.2, 20), "wash": ("14_10", 17.0, 21.0, 9)}
 GRIP = 0.8  # share of the friction that the plans rely on
 CMU_SCALE = 0.0254 / 0.45  # the length unit of the CMU recordings in metres
 
@@ -96,6 +99,16 @@ class Bvh:
         return {n: pos[:, i] for i, n in enumerate(self.names)}, {n: (U @ V)[:, i] for i, n in enumerate(self.names)}
 
 
+def recording(clip, dt, speed=1.0):
+    """``Bvh.clip`` for a name in ``CLIPS`` or (file, start, end), turned to face along x."""
+    file, start, end, *facing = CLIPS[clip] if isinstance(clip, str) else clip
+    pos, rot = Bvh(DATA / f"{file}.bvh" if isinstance(clip, str) else file).clip(start, end, dt, speed)
+    x, y = np.median(rot["Hips"][:, :2, 0], axis=0)
+    a = np.radians(facing[0]) if facing else np.arctan2(y, x)
+    R = np.array([[np.cos(a), np.sin(a), 0], [-np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    return {n: p @ R.T for n, p in pos.items()}, {n: R @ r for n, r in rot.items()}
+
+
 TALLEST, WIDEST = 0.765, 0.16  # of the pelvis and of a foot from the middle, for G1 [m]
 SIDES = (("left", "Left"), ("right", "Right"))
 # (body, its parent, joint, its parent): the arm segments point in the same directions
@@ -108,9 +121,10 @@ def fit(m, pos, rot, q0):
     """Joint positions (N+1, nq) of G1 for a recording in which both feet stay in place.
 
     Damped Gauss-Newton on: the feet, the height of the pelvis (scaled to G1), the
-    directions of the trunk, pelvis and arms, and a centre of mass over the feet.
+    directions of the trunk, pelvis and arms, a centre of mass over the feet, and limbs
+    that do not touch.
     """
-    d, nv = mujoco.MjData(m), m.nv
+    d, nv, apart = mujoco.MjData(m), m.nv, limb_distances(m)
     d.qpos[:] = q0
     mujoco.mj_forward(m, d)
     size = {b: np.linalg.norm(d.xpos[m.body(b).id] - d.xpos[m.body(a).id]) for b, a, *_ in ARMS}
@@ -174,14 +188,19 @@ def fit(m, pos, rot, q0):
             if t:
                 add(0.5, out[-1][7:] - q[7:], np.eye(nv)[6:])
             e, J, free = np.concatenate(res), np.concatenate(jac), np.ones(nv, bool)
-            for _ in range(4):  # joints at a limit stay there instead of moving past it
+            x = np.r_[q, np.zeros(nv)]
+            missing, Jm = 100 * (0.022 - apart(x)), -100 * apart.jac(x)[:, :nv]  # the planner wants 2 cm
+            close = missing > 0
+            for _ in range(8):  # joints at a limit stay there, and limbs that would touch are pushed apart
                 step = np.zeros(nv)
-                A = J[:, free]
-                step[free] = np.linalg.solve(A.T @ A + 1e-3 * np.eye(free.sum()), A.T @ e)
+                A, b = np.r_[J, -Jm[close]][:, free], np.r_[e, missing[close]]
+                step[free] = np.linalg.solve(A.T @ A + 1e-3 * np.eye(free.sum()), A.T @ b)
                 stuck = np.r_[np.zeros(6, bool), ((q[7:] <= lo) & (step[6:] < 0)) | ((q[7:] >= hi) & (step[6:] > 0))]
-                if not stuck.any():
+                touch = missing + Jm @ step > 0
+                if not stuck.any() and (touch == close).all():
                     break
                 free &= ~stuck
+                close = touch
             step *= min(1, 0.3 / np.abs(step).max())
             mujoco.mj_integratePos(m, q, step, 1)
             q[7:] = np.clip(q[7:], lo, hi)
@@ -191,14 +210,14 @@ def fit(m, pos, rot, q0):
     return np.array(out)
 
 
-def retarget_problem(clip="squat", filename=DATA, model=None, speed=1.0):
-    """G1 follows a clip, a name in ``CLIPS`` or (start, end) in seconds, and ends upright."""
+def retarget_problem(clip="squat", model=None, speed=1.0):
+    """G1 follows a clip, a name in ``CLIPS`` or (file, start, end) in seconds."""
     m = model or g1()
     dt = m.opt.timestep
     q0 = m.key_qpos[0].copy()
     for leg in (7, 13):
         q0[leg], q0[leg + 3], q0[leg + 4] = -0.25, 0.5, -0.25
-    qs = fit(m, *Bvh(filename).clip(*CLIPS.get(clip, clip), dt, speed), q0)
+    qs = fit(m, *recording(clip, dt, speed), q0)
     lowered, hold, rest = Kinematics(m).balance(qs[0])
     qs[:, 2] += lowered[2] - qs[0, 2]
     xs = np.c_[qs, np.zeros((len(qs), m.nv))]
@@ -301,9 +320,9 @@ def draw_skeleton(pos, aside=1.15, scale=0.77):
     return decorate
 
 
-def save(m, xs, clip, filename, recording=DATA, pushes=()):
+def save(m, xs, clip, filename, pushes=()):
     """Video of the robot next to the skeleton of the recorded person, scaled to its size."""
-    pos, _ = Bvh(recording).clip(*CLIPS.get(clip, clip), m.opt.timestep)
+    pos, _ = recording(clip, m.opt.timestep)
     skeleton, arrows = draw_skeleton(pos), push_arrows(xs, pushes, 0.3)
 
     def decorate(scene, t):
@@ -324,12 +343,12 @@ def main():
     ap.add_argument("--threads", type=int)
     ap.add_argument("--video", metavar="MP4")
     args = ap.parse_args()
-    if (args.start is None) != (args.end is None) or (args.bvh and args.start is None):
-        ap.error("--from and --to go together, and --bvh needs them")
+    if len({args.bvh is None, args.start is None, args.end is None}) > 1:
+        ap.error("--bvh, --from and --to go together")
 
-    clip = args.clip if args.start is None else (args.start, args.end)
+    clip = (args.bvh, args.start, args.end) if args.bvh else args.clip
     m = different_robot(g1(), "torso_link", friction=GRIP)
-    _, p, xs, _ = retarget_problem(clip, args.bvh or DATA, m)
+    _, p, xs, _ = retarget_problem(clip, m)
     start = time.perf_counter()
     motion = plan(p, MujocoCPU(m, nthread=args.threads), m.actuator_forcerange[:, 1], verbose=True)
     print(f"plan: {time.perf_counter() - start:.0f} s, joints off by {errors(m, motion[0], xs)[0]:.1f} deg (RMS)")
@@ -340,7 +359,7 @@ def main():
     print(f"{'done' if up else 'FELL'}: joints off by {rms:.1f} deg (RMS), {worst:.0f} at most, pelvis by "
           f"{100 * pelvis:.1f} cm at most, planning {1e3 * np.median(times):.0f} ms for every 20 ms")
     if args.video:
-        save(m, x, clip, args.video, args.bvh or DATA, pushes)
+        save(m, x, clip, args.video, pushes)
 
 
 if __name__ == "__main__":

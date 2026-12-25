@@ -1,20 +1,23 @@
 # hm-ddp
 
-Constrained multiple-shooting DDP on MuJoCo dynamics: a Python rewrite of the MATLAB
-solvers that used to be in `ddp/` (see the git history). Their augmented Lagrangian (AL)
-and relaxed-barrier stages are replaced by one penalty and one outer loop.
+**Constrained multiple-shooting DDP and MPC on MuJoCo dynamics.** A Python rewrite of the MATLAB
+solvers that used to be in `ddp/` (see the git history), with one penalty and one outer loop in
+place of their augmented Lagrangian (AL) and relaxed-barrier stages.
 
-| | | |
-| :-: | :-: | :-: |
-| <img src="docs/gifs/acrobot.gif" width="270" alt="Acrobot swing-up"><br>Acrobot swing-up | <img src="docs/gifs/cart_double_pendulum.gif" width="270" alt="Double pendulum on a cart"><br>Double pendulum on a cart | <img src="docs/gifs/planar_quadrotor.gif" width="270" alt="Planar quadrotor"><br>Planar quadrotor |
-| <img src="docs/gifs/quadrotor3d.gif" width="270" alt="3D quadrotor between pillars"><br>3D quadrotor between pillars | <img src="docs/gifs/arm7.gif" width="270" alt="7-joint arm around a ball"><br>7-joint arm around a ball | <img src="docs/gifs/quadruped.gif" width="270" alt="ANYmal stands up and twists"><br>ANYmal stands up and twists |
-| <img src="docs/gifs/quadruped_trot.gif" width="270" alt="ANYmal trots, one long plan"><br>ANYmal trots, one long plan | <img src="docs/gifs/mpc_trot.gif" width="270" alt="ANYmal under MPC, pushed with 40 N s"><br>ANYmal under MPC, pushed with 40 N s | <img src="docs/gifs/g1_mpc.gif" width="270" alt="Unitree G1 under MPC, pushed with 40 N s"><br>Unitree G1 under MPC, pushed with 40 N s |
-| <img src="docs/gifs/g1_errors.gif" width="270" alt="G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s"><br>G1 with sensor noise, 3 kg payload, slippery floor and weaker motors, pushed with 20 N s | <img src="docs/gifs/mobile_manipulator.gif" width="270" alt="TidyBot carries a cup to a table"><br>TidyBot carries a cup to a table | <img src="docs/gifs/g1_squat.gif" width="270" alt="G1 repeats a recorded squat"><br>G1 repeats a recorded squat |
-| <img src="docs/gifs/g1_reach_down.gif" width="270" alt="G1 repeats a recorded reach to the foot"><br>G1 repeats a recorded reach to the foot | <img src="docs/gifs/g1_twist.gif" width="270" alt="G1 repeats recorded trunk twists"><br>G1 repeats recorded trunk twists |  |
+| Tasks | Reference |
+| --- | --- |
+| [Classic control](#classic-control) | [Setup](#setup) |
+| [Flight](#flight) | [Method](#method) |
+| [Manipulation](#manipulation) | [Model predictive control](#model-predictive-control) |
+| [Quadruped: ANYmal C](#quadruped-anymal-c) | [Layout](#layout) |
+| [Humanoid walking: Unitree G1](#humanoid-walking-unitree-g1) | [Limitations](#limitations) |
+| [Motion tracking: Unitree G1](#motion-tracking-unitree-g1) | [Algorithm in detail](docs/algorithm.md) |
 
-Green is the goal, red arrows are pushes, and the skeleton is the recorded person. The full videos are in `videos/`.
+In the videos, green is the goal, red arrows are pushes, and the skeleton is the recorded person
+(blue: left side, orange: right side).
+The full videos are in `videos/`.
 
-## Setup and run
+## Setup
 
 ```sh
 cd hm_ddp
@@ -24,6 +27,10 @@ uv run python -m hm_ddp.examples.systems quadruped --film quadruped.png
 uv run python -m hm_ddp.examples.systems quadruped --video videos/quadruped.mp4  # needs ffmpeg
 uv run pytest
 ```
+
+
+<details>
+<summary><b>MuJoCo Warp backend (GPU)</b></summary>
 
 With the MuJoCo Warp backend (NVIDIA GPU, or CPU for development):
 
@@ -36,56 +43,56 @@ Warp simulates in float32, so the solver relaxes its tolerances to about 1e-4 (t
 follow `dyn.precision`). `--polish` continues from that solution, including its
 multipliers, with float64 CPU MuJoCo and reaches 1e-6.
 
-## Method
+</details>
 
-Each outer iteration minimizes the cost plus an *augmented barrier* penalty with
-multiple-shooting DDP, updates the multipliers, and shrinks `tau`. The penalty is
-a relaxed log barrier shifted and scaled by the multipliers, so it is also an
-augmented Lagrangian. See `src/hm_ddp/penalty.py` for the formula, and
-[docs/algorithm.md](docs/algorithm.md) for a full description of the algorithm.
+# Tasks
 
-Each inner iteration:
+On the CPU backend, all systems with a cost in the tables below converge to a violation, terminal
+error and complementarity below 1e-6, and `mj_step` with the feedback gains reproduces each
+trajectory to 1e-5. Run them with `uv run python -m hm_ddp.examples.systems NAME --video NAME.mp4`.
 
-1. linearizes all time steps in one batch (central differences),
-2. runs the backward pass, including the gaps between phases,
-3. gets every phase start from a linear rollout, so gaps shrink by `1 - alpha`,
-4. simulates all phases in one batch, trying the full step first and the smaller
-   steps together only if it fails, and
-5. picks a step by cost, penalty and the predicted cost of closing the remaining
-   gaps, `p . g + 5 g' Vxx g`, from the value function of the backward pass.
+## Classic control
 
-If the steps stall, the phases are merged: the solution is simulated from `x0` with
-its feedback gains, which closes all gaps, and the solve continues with one phase.
-This mostly happens with contacts, whose kinks (touching, sticking and slipping) can
-make multiple shooting zigzag forever. Merging is off for float32 backends unless
-`Options.merge` is set, because it gives up batching over the phases.
-
-## Example systems
-
-`examples/systems.py`. On the CPU backend all converge to a violation, terminal error
-and complementarity below 1e-6, and `mj_step` with the feedback gains reproduces each
-trajectory to 1e-5.
+<table>
+  <tr>
+    <td align="center"><img src="docs/gifs/acrobot.gif" width="260" alt="Acrobot swing-up"><br><sub>Acrobot swing-up</sub></td>
+    <td align="center"><img src="docs/gifs/cart_double_pendulum.gif" width="260" alt="Double pendulum on a cart"><br><sub>Double pendulum on a cart</sub></td>
+  </tr>
+</table>
 
 | System | States, inputs, steps | Task | Cost | Iterations |
 | --- | --- | --- | --- | --- |
 | `acrobot` | 4, 1, 500 | swing up, torque limit | 1.0137 | 201 |
 | `cart_double_pendulum` | 6, 1, 300 | swing up on a short track | 0.7396 | 178 |
-| `arm7` | 14, 7, 200 | reach a point around a ball, torque and joint limits | 0.2158 | 53 |
+
+## Flight
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/gifs/planar_quadrotor.gif" width="260" alt="Planar quadrotor"><br><sub>Planar quadrotor</sub></td>
+    <td align="center"><img src="docs/gifs/quadrotor3d.gif" width="260" alt="3D quadrotor between pillars"><br><sub>3D quadrotor between pillars</sub></td>
+  </tr>
+</table>
+
+| System | States, inputs, steps | Task | Cost | Iterations |
+| --- | --- | --- | --- | --- |
 | `quadrotor3d` | 12, 4, 300 | fly between pillars and turn 180 degrees | 2.0167 | 186 |
-| `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 42 |
-| `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2423 | 83 |
+
+The planar quadrotor is a separate example: `uv run python -m hm_ddp.examples.planar_quadrotor`.
+
+## Manipulation
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/gifs/arm7.gif" width="260" alt="7-joint arm around a ball"><br><sub>7-joint arm around a ball</sub></td>
+    <td align="center"><img src="docs/gifs/mobile_manipulator.gif" width="260" alt="TidyBot carries a cup to a table"><br><sub>TidyBot carries a cup to a table</sub></td>
+  </tr>
+</table>
+
+| System | States, inputs, steps | Task | Cost | Iterations |
+| --- | --- | --- | --- | --- |
+| `arm7` | 14, 7, 200 | reach a point around a ball, torque and joint limits | 0.2158 | 53 |
 | `mobile_manipulator` | 20, 10, 300 | TidyBot carries a cup to another table | 0.3316 | 240 |
-
-The four-legged robot is ANYmal C from MuJoCo Menagerie (`examples/assets/anymal_c`, BSD-3-Clause),
-with torque motors, contacts only at the feet and simplified friction, see `anymal()`.
-
-For the trot, the gait timing, footholds and trunk speed are given as a kinematic sketch
-(`trot_sketch`). It serves as the guess and as the reference in the cost, passed as a
-trajectory in `Problem.xf`. The torques, contact forces and actual motion are optimized.
-
-Differences from the MATLAB solvers: phases do not wait for each other, gaps are
-closed gradually and are part of the line search, input limits are handled by the
-penalty instead of clamping, and terminal equalities are enforced.
 
 The mobile manipulator is Stanford's TidyBot from MuJoCo Menagerie
 (`examples/assets/stanford_tidybot`; MIT, with BSD-licensed arm and gripper): a base that
@@ -93,6 +100,9 @@ drives in any direction and a 7-joint arm. It takes a cup from one table, passes
 posts and holds the cup 1 cm above the middle of a higher and wider table, all in 6 s. The
 cup stays within 3 degrees of upright. Only the final position of the cup is given, so the
 solver chooses where the base stops and how the arm lifts and reaches.
+
+<details>
+<summary><b>What the TidyBot example leaves out</b></summary>
 
 - The solver sees the base as a circle and the arm as a few points. A test checks the real
   meshes and the cup against the tables and posts; the closest they get is about 2 mm, at
@@ -103,12 +113,31 @@ solver chooses where the base stops and how the arm lifts and reaches.
   for the base (150 N, 60 N m, 1 m/s) are assumptions.
 - The base and arm are driven by forces and torques, not by Menagerie's position controllers.
 
-## Model predictive control
+</details>
 
-`MPC` (`mpc.py`) follows the reference of a long problem by solving a short window from
-the measured state, again and again. Each plan takes one DDP iteration from the previous
-plan, with one phase per time step; the difference between the measured and the planned
-state is just a gap that the step closes.
+## Quadruped: ANYmal C
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/gifs/quadruped.gif" width="260" alt="Stand up and twist"><br><sub>Stand up and twist</sub></td>
+    <td align="center"><img src="docs/gifs/quadruped_trot.gif" width="260" alt="Trot, one long plan"><br><sub>Trot, one long plan</sub></td>
+    <td align="center"><img src="docs/gifs/mpc_trot.gif" width="260" alt="Trot under MPC, 40 N s push"><br><sub>Trot under MPC, 40 N s push</sub></td>
+  </tr>
+</table>
+
+| System | States, inputs, steps | Task | Cost | Iterations |
+| --- | --- | --- | --- | --- |
+| `quadruped` | 36, 12, 100 | ANYmal C stands up and twists, all feet on the ground | 0.1494 | 42 |
+| `quadruped_trot` | 36, 12, 256 | ANYmal C trots 1.2 m, from standing to standing | 0.2423 | 83 |
+
+The four-legged robot is ANYmal C from MuJoCo Menagerie (`examples/assets/anymal_c`, BSD-3-Clause),
+with torque motors, contacts only at the feet and simplified friction, see `anymal()`.
+
+For the trot, the gait timing, footholds and trunk speed are given as a kinematic sketch
+(`trot_sketch`). It serves as the guess and as the reference in the cost, passed as a
+trajectory in `Problem.xf`. The torques, contact forces and actual motion are optimized.
+
+### Trot under MPC
 
 ```sh
 uv run python -m hm_ddp.examples.mpc_trot --push 0 40 --video videos/mpc_trot.mp4
@@ -128,14 +157,14 @@ It also reached the goal with 10 kg of extra trunk mass, or a friction coefficie
 0.35 instead of 0.8, neither known to the planner. The state is assumed to be measured
 perfectly, and the step schedule stays fixed.
 
-For large systems use `MujocoCPU(model, central=False)`: forward differences halve the
-time for the derivatives. `MPC(..., feedback=0.5)` scales the feedback gains between
-plans, which helps when the real contacts differ from the planned ones.
+## Humanoid walking: Unitree G1
 
-Keep one phase per time step (the default). With 10 phases and a plan every 40 ms the
-robot fell even without a push.
-
-## Humanoid: Unitree G1
+<table>
+  <tr>
+    <td align="center"><img src="docs/gifs/g1_mpc.gif" width="260" alt="Walk under MPC, 40 N s push"><br><sub>Walk under MPC, 40 N s push</sub></td>
+    <td align="center"><img src="docs/gifs/g1_errors.gif" width="260" alt="Noise, payload, slippery floor, weak motors, 20 N s push"><br><sub>Noise, payload, slippery floor, weak motors, 20 N s push</sub></td>
+  </tr>
+</table>
 
 ```sh
 uv run python -m hm_ddp.examples.humanoid --push 0 40 --video videos/g1_mpc.mp4
@@ -148,6 +177,9 @@ the old plan until the new one is ready. With nothing else running, 9 of 8401 pl
 late in the 32 walks with pushes below. A busy computer makes plans late, and that matters:
 in a test before self-collision was added, with 40 N s pushes, 10 of 16 walks stayed up
 when every plan took 30 ms, and 5 of 16 at 40 ms.
+
+<details>
+<summary><b>How the walking works, and results with pushes</b></summary>
 
 - **Footholds.** At every plan, the linear inverted pendulum predicts where the capture
   point will be when the swing foot lands, and the foothold moves to match it. If the
@@ -175,6 +207,8 @@ when every plan took 30 ms, and 5 of 16 at 40 ms.
   recovered walks, 22 stopped within 2 cm of the goal; the other 3 were still stepping
   when the test ended at 8 s.
 
+</details>
+
 ### Errors the planner does not know about
 
 ```sh
@@ -201,6 +235,9 @@ all the errors, where 100 of 4084 plans were late. With all the errors and weake
 again with planning times ignored, 14 of 16 walks stay up at 10 N s, 15 at 20 N s and 11
 at 30 N s.
 
+<details>
+<summary><b>More results and limits</b></summary>
+
 The price is a slower return to the goal, and noise causes extra steps. A hard push can
 also turn into a run: one of the 15 walks was still 1.4 m from its goal after 38 steps.
 With 40 to 45 % of the friction, no 40 N s push was survived in the first tests.
@@ -213,44 +250,120 @@ terminal error was still about 5e-4 and the inner iterations stalled.
 
 The robot is from MuJoCo Menagerie (`examples/assets/unitree_g1`, BSD-3-Clause).
 
-## Motion retargeting: G1 repeats a recorded human motion
+</details>
+
+## Motion tracking: Unitree G1
+
+G1 repeats recorded human motions.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/gifs/g1_squat.gif" width="260" alt="Squat"><br><sub>Squat</sub></td>
+    <td align="center"><img src="docs/gifs/g1_reach_down.gif" width="260" alt="Reach to the foot"><br><sub>Reach to the foot</sub></td>
+    <td align="center"><img src="docs/gifs/g1_twist.gif" width="260" alt="Trunk twists"><br><sub>Trunk twists</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/gifs/g1_golf.gif" width="260" alt="Golf swing"><br><sub>Golf swing</sub></td>
+    <td align="center"><img src="docs/gifs/g1_scoop.gif" width="260" alt="Scoop and lift"><br><sub>Scoop and lift</sub></td>
+    <td align="center"><img src="docs/gifs/g1_wash.gif" width="260" alt="Window washing"><br><sub>Window washing</sub></td>
+  </tr>
+</table>
 
 ```sh
-uv run python -m hm_ddp.examples.retarget squat --video videos/g1_squat.mp4
+uv run python -m hm_ddp.examples.retarget golf --video golf.mp4
 uv run python -m hm_ddp.examples.retarget reach_down --push 0 20
 uv run python -m hm_ddp.examples.retarget --bvh other.bvh --from 2 --to 5
 ```
 
-The clips `squat`, `reach_down` and `twist` come from one recording of the CMU motion capture
-database (`examples/assets/cmu_mocap`, free to use). The code is in `examples/retarget.py`:
+The six clips come from four recordings of the CMU motion capture database
+(`examples/assets/cmu_mocap`, free to use). The code is in `examples/retarget.py`:
 
 1. **Fit.** Inverse kinematics matches G1 to the person frame by frame: the directions of the
-   trunk, pelvis and arms, the height of the hips scaled to G1, both feet in place, and the
-   centre of mass over the feet. It ignores forces. Clips are eased in and out of rest.
+   trunk, pelvis and arms, the height of the hips scaled to G1, both feet in place, the
+   centre of mass over the feet, and arms and legs that do
+   not touch. It ignores forces. Clips are eased in and out of rest.
 2. **Plan.** MPC on the planning model gives a first valid motion, and the solver improves the
    whole motion at once, within the torque, joint and self-collision limits. It relies on 80 %
    of the friction.
 3. **Perform.** The simulated robot, with stiffer contacts and dry joint friction, follows the
    plan with MPC in real time. A plan takes about 14 ms and is renewed every 20 ms.
 
-| Clip | Length | Cost, first to final | Planning | Joint error to the fit (RMS), robot | with pushes of 10 to 20 N s |
-| --- | --- | --- | --- | --- | --- |
-| `squat` | 3.9 s | 0.225 to 0.222 | 16 s | 1.0 deg | 1.0 to 1.6 deg |
-| `reach_down` | 3.4 s | 0.623 to 0.410 | 51 s | 1.8 deg | 1.9 to 3.8 deg |
-| `twist` | 4.3 s | 0.247 to 0.160 | 40 s | 1.0 deg | 1.1 to 3.7 deg |
+| Clip | Length | Cost, first to final | Planning | Joint error to the fit (RMS) | with pushes | Stays up |
+| --- | --- | --- | --- | --- | --- | --- |
+| `squat` | 3.9 s | 0.225 to 0.222 | 16 s | 1.0 deg | 1.0 to 1.6 deg | 4 of 4 |
+| `reach_down` | 3.4 s | 0.623 to 0.410 | 51 s | 1.8 deg | 1.9 to 3.8 deg | 4 of 4 |
+| `twist` | 4.3 s | 0.247 to 0.160 | 40 s | 1.0 deg | 1.1 to 3.7 deg | 4 of 4 |
+| `golf` | 4.2 s | 0.507 to 0.314 | 39 s | 2.2 deg | 1.7 to 7.8 deg | 4 of 4 |
+| `scoop` | 3.3 s | 0.322 to 0.291 | 73 s | 1.9 deg | 1.9 to 2.0 deg | 3 of 4 |
+| `wash` | 4.5 s | 0.207 to 0.176 | 57 s | 0.9 deg | 1.2 to 2.7 deg | 4 of 4 |
 
-The robot stayed up in all 12 runs: each clip without a push, and with one push of 10 or 20 N s
-sideways or 10 N s forward. The planning times are for three clips planned at once.
+Each clip was run once without a push and with three single pushes: 10 and 20 N s sideways and
+10 N s forward. The robot fell once, in `scoop` with 20 N s; the errors leave that run out. In
+`golf`, 10 N s sideways during the backswing made it take a large step. The first
+three clips were planned at the same time, `golf` and `wash` together, and `scoop` alone.
+
+<details>
+<summary><b>Notes and limits</b></summary>
 
 - The skeleton in the videos shows the recorded joints, scaled to the size of the robot: blue is
   the person's left side and orange the right.
-- Both feet must stay on the floor. Steps, jumps and walking recordings are not supported.
+- Both feet must stay flat on the floor. Steps, jumps and walking recordings are not supported. In
+  `golf`, the person turns the right foot and lifts its heel at the end; G1 keeps it flat. There is
+  no club, and `wash` has no window.
+- Even without a push, a foot slides up to 9 cm in `golf`, and `scoop` starts with the
+  left wrist pressed up to 5 mm into the hip.
 - The fit matches directions, not places, so hands do not reach the same points as the person's:
   in `reach_down`, G1's hand stops 16 cm above the floor.
 - With contacts the solver rarely meets its strict stopping test. Planning stops once the motion
   is valid and a round lowers the cost by less than 1 %, so the plan is not a proven optimum.
 - Results are sensitive to the settings. With 60 % of the friction, or without easing the clips
   in and out of rest, `reach_down` needed an extra step or got no valid plan.
+
+</details>
+
+# Reference
+
+## Method
+
+Each outer iteration minimizes the cost plus an *augmented barrier* penalty with
+multiple-shooting DDP, updates the multipliers, and shrinks `tau`. The penalty is
+a relaxed log barrier shifted and scaled by the multipliers, so it is also an
+augmented Lagrangian. See `src/hm_ddp/penalty.py` for the formula, and
+[docs/algorithm.md](docs/algorithm.md) for a full description of the algorithm.
+
+Each inner iteration:
+
+1. linearizes all time steps in one batch (central differences),
+2. runs the backward pass, including the gaps between phases,
+3. gets every phase start from a linear rollout, so gaps shrink by `1 - alpha`,
+4. simulates all phases in one batch, trying the full step first and the smaller
+   steps together only if it fails, and
+5. picks a step by cost, penalty and the predicted cost of closing the remaining
+   gaps, `p . g + 5 g' Vxx g`, from the value function of the backward pass.
+
+If the steps stall, the phases are merged: the solution is simulated from `x0` with
+its feedback gains, which closes all gaps, and the solve continues with one phase.
+This mostly happens with contacts, whose kinks (touching, sticking and slipping) can
+make multiple shooting zigzag forever. Merging is off for float32 backends unless
+`Options.merge` is set, because it gives up batching over the phases.
+
+Differences from the MATLAB solvers: phases do not wait for each other, gaps are
+closed gradually and are part of the line search, input limits are handled by the
+penalty instead of clamping, and terminal equalities are enforced.
+
+## Model predictive control
+
+`MPC` (`mpc.py`) follows the reference of a long problem by solving a short window from
+the measured state, again and again. Each plan takes one DDP iteration from the previous
+plan, with one phase per time step; the difference between the measured and the planned
+state is just a gap that the step closes.
+
+For large systems use `MujocoCPU(model, central=False)`: forward differences halve the
+time for the derivatives. `MPC(..., feedback=0.5)` scales the feedback gains between
+plans, which helps when the real contacts differ from the planned ones.
+
+Keep one phase per time step (the default). With 10 phases and a plan every 40 ms the
+robot fell even without a push.
 
 ## Layout
 
