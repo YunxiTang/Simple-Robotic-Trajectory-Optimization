@@ -4,11 +4,12 @@
 
 For each system, writes OUTDIR/<system>.json (posed geoms at a few strobe frames, the
 camera of the example's video) and OUTDIR/<system>_meshes.npz (mesh vertices and faces).
-Systems: the keys of STROBE. ``g1_mpc`` simulates the G1 walk under MPC with pushes of
+Systems: the keys of STROBE. ``mpc_trot`` trots ANYmal C 1.2 m under MPC with a 40 N s push
+sideways, and ``g1_mpc`` simulates the G1 walk under MPC with pushes of
 40 N s, with planning times ignored so that the figure does not depend on the machine.
 ``g1_squat``, ``g1_reach_down``, ``g1_twist``, ``g1_golf``, ``g1_scoop``, ``g1_wash``, ``g1_lambada`` and ``g1_charleston`` plan a retargeted human motion and let the
 robot perform it under MPC, also with planning times ignored; their poses are spread
-sideways, since the robot stays in place.
+sideways, since the robot stays in place, as are those of ``quadruped`` (stand up and twist).
 """
 
 import json
@@ -27,7 +28,9 @@ STROBE = {
     "cart_double_pendulum": (6, (0.3, 1.0)),
     "ur5e": (5, (0.0, 1.0)),
     "quadrotor3d": (7, (0.0, 1.0)),
+    "quadruped": (3, (0.0, 1.0)),
     "quadruped_trot": (4, (0.0, 1.0)),
+    "mpc_trot": (5, (0.0, 1.0)),
     "g1_mpc": (5, (0.0, 1.0)),
     # retargeted clips: frames chosen by key_frames()
     "g1_squat": (5, None),
@@ -42,7 +45,7 @@ STROBE = {
 CLIPS = {"g1_squat": "squat", "g1_reach_down": "reach_down", "g1_twist": "twist",
          "g1_golf": "golf", "g1_scoop": "scoop", "g1_wash": "wash",
          "g1_lambada": "lambada", "g1_charleston": "charleston"}
-SPREAD = {name: 0.75 for name in CLIPS}  # sideways distance between the poses [m]
+SPREAD = {name: 0.75 for name in CLIPS} | {"quadruped": 0.8}  # sideways distance between the poses [m]
 
 
 def solve(name):
@@ -51,7 +54,7 @@ def solve(name):
     r = HMDDP(dyn, p, options).solve(xs, us)
     print(f"{name}: {r.status} cost={r.cost:.4f} iterations={len(r.history)}", flush=True)
     closed = systems.replay(model, p.x0, r.us, r.xs, r.K, dyn.space)
-    goal = None if name == "ur5e" else p.goal
+    goal = None if name in ("ur5e", "quadruped") else p.goal  # the twist ends where it stands
     return model, closed, goal, systems.VIEWS[name]
 
 
@@ -67,6 +70,18 @@ def g1_walk():
     print(f"g1_mpc: {'walked' if up else 'FELL'} {xs[-1, 0] - xs[0, 0]:.2f} m", flush=True)
     view = (p.goal[0] / 2, 0, 0.65), 2 + 0.55 * p.goal[0], 125, -10
     return model, xs, p.goal, view
+
+
+def mpc_trot():
+    from hm_ddp import MPC
+    from hm_ddp.examples.mpc_trot import fine_plant, simulate
+
+    model, p, *_ = systems.trot_problem(com=1.2, steps=6)
+    dyn = MujocoCPU(model, central=False)
+    pushes = [(round(1.0 / dyn.dt), np.r_[0, 40, 0])]
+    xs, _, _, up = simulate(MPC(dyn, p, 40), fine_plant(model), p, pushes=pushes, latency=0.0)
+    print(f"mpc_trot: {'walked' if up else 'FELL'} {xs[-1, 0] - xs[0, 0]:.2f} m", flush=True)
+    return model, xs, p.goal, ((0.6, 0, 0.3), 3.3, 145, -20)
 
 
 def key_frames(model, xs, window=40, most=5, gap=0):
@@ -115,6 +130,26 @@ def g1_clip(clip):
     return model, xs, None, view, key_frames(model, xs, gap=len(xs) // 6 if clip in DANCES else 0)
 
 
+def x2_parts(model):
+    """The Skydio X2 mesh of ``quadrotor3d`` in two parts, each with its own colour:
+    {mesh: [(faces, rgba), ...]}. Its texture paints the propellers as opaque silver discs
+    (motion blur); they are drawn see-through, the rest in the texture's dark grey."""
+    from PIL import Image
+
+    tex = np.asarray(Image.open(systems.X2 / "X2_lowpoly_texture_SpinningProps_1024.png").convert("RGB")) / 255
+    h, w = tex.shape[:2]
+    parts = {}
+    for k in range(model.nmesh):
+        if model.mesh_texcoordnum[k] == 0:
+            continue
+        f0, nf = model.mesh_faceadr[k], model.mesh_facenum[k]
+        uv = model.mesh_texcoord[model.mesh_texcoordadr[k] + model.mesh_facetexcoord[f0 : f0 + nf]].mean(1)
+        props = (uv[:, 0] > 0.78) & (uv[:, 1] > 0.78)  # the disc in a corner of the texture
+        rgb = tex[np.minimum((uv[:, 1] * h).astype(int), h - 1), np.minimum((uv[:, 0] * w).astype(int), w - 1)]
+        parts[k] = [(~props, [*rgb[~props].mean(0), 1.0]), (props, [0.8, 0.8, 0.82, 0.3])]
+    return parts
+
+
 def geom_color(model, g):
     m = model.geom_matid[g]
     if m < 0:
@@ -155,7 +190,7 @@ def export(name, outdir):
     if name in CLIPS:
         model, xs, goal, view, idx = g1_clip(CLIPS[name])
     else:
-        model, xs, goal, view = g1_walk() if name == "g1_mpc" else solve(name)
+        model, xs, goal, view = {"g1_mpc": g1_walk, "mpc_trot": mpc_trot}.get(name, lambda: solve(name))()
         n, (a, b) = STROBE[name]
         idx = np.rint(np.linspace(a, b, n) * (len(xs) - 1)).astype(int)
     data = mujoco.MjData(model)
@@ -169,12 +204,16 @@ def export(name, outdir):
     if goal is not None:
         geoms += pose(model, data, goal[: model.nq], 0.3, "goal", skip_static=True)
     path = xs[::6, :3].tolist() if name == "quadrotor3d" else []
+    parts = x2_parts(model) if name == "quadrotor3d" else {}
+    geoms = [g if g["mesh"] not in parts else dict(g, mesh=f"{g['mesh']}_{j}", rgba=rgba)
+             for g in geoms for j, (_, rgba) in enumerate(parts.get(g["mesh"], [(None, None)]))]
     meshes = {}
     for m in {g["mesh"] for g in geoms if g["type"] == mujoco.mjtGeom.mjGEOM_MESH}:
-        v0, nv = model.mesh_vertadr[m], model.mesh_vertnum[m]
-        f0, nf = model.mesh_faceadr[m], model.mesh_facenum[m]
+        k, j = map(int, m.split("_")) if isinstance(m, str) else (m, None)
+        v0, nv = model.mesh_vertadr[k], model.mesh_vertnum[k]
+        f0, nf = model.mesh_faceadr[k], model.mesh_facenum[k]
         meshes[f"v{m}"] = model.mesh_vert[v0 : v0 + nv]
-        meshes[f"f{m}"] = model.mesh_face[f0 : f0 + nf]
+        meshes[f"f{m}"] = model.mesh_face[f0 : f0 + nf][slice(None) if j is None else parts[k][j][0]]
     np.savez(outdir / f"{name}_meshes.npz", **meshes)
     lookat, distance, azimuth, elevation = view
     (outdir / f"{name}.json").write_text(json.dumps(dict(

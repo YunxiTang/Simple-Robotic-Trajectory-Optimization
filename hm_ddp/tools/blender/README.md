@@ -26,6 +26,9 @@ Notes:
   retargeted motions are seen from the front.
 - The G1 walk ignores planning times, so the figure does not depend on how busy the
   machine is. With measured planning times on a busy machine, the walk can fall.
+- `quadruped` (stand up and twist) stays in place, so its poses are spread sideways.
+  `mpc_trot` (not rendered by default) trots ANYmal 1.2 m under MPC with a 40 N s push
+  sideways, also ignoring planning times.
 - `g1_squat`, `g1_reach_down`, `g1_twist`, `g1_golf`, `g1_scoop`, `g1_wash`, `g1_lambada` and `g1_charleston` plan a retargeted human motion
   (`examples/retarget.py`) and let the robot perform it under MPC, also ignoring planning
   times. `key_frames` picks the poses: the start, each pose farthest from the start, the
