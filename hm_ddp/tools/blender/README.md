@@ -29,6 +29,9 @@ Notes:
 - `quadruped` (stand up and twist) stays in place, so its poses are spread sideways.
   `mpc_trot` (not rendered by default) trots ANYmal 1.2 m under MPC with a 40 N s push
   sideways, also ignoring planning times.
+- `sharpa_cube` (not rendered by default) lets the Sharpa Wave hand turn a cube by 90 degrees
+  and shows it at 0, 1/3 and 2/3 of the turn and at the end, side by side (`SHIFT`, since the
+  hand is fixed to the world). It needs `examples/inhand.py`.
 - `g1_squat`, `g1_reach_down`, `g1_twist`, `g1_golf`, `g1_scoop`, `g1_wash`, `g1_lambada` and `g1_charleston` plan a retargeted human motion
   (`examples/retarget.py`) and let the robot perform it under MPC, also ignoring planning
   times. `key_frames` picks the poses: the start, each pose farthest from the start, the
