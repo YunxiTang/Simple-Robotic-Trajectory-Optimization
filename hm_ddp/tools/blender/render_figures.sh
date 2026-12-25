@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd)
 samples=${2:-128}
 shift 2 2>/dev/null || shift $#
-systems=${*:-"acrobot cart_double_pendulum ur5e quadrotor3d quadruped quadruped_trot g1_mpc g1_squat g1_reach_down g1_twist g1_golf g1_scoop g1_wash g1_lambada g1_charleston"}
+systems=${*:-"acrobot cart_double_pendulum ur5e quadrotor3d quadruped quadruped_trot mobile_manipulator g1_mpc g1_squat g1_reach_down g1_twist g1_golf g1_scoop g1_wash g1_lambada g1_charleston"}
 blender=${BLENDER:-blender}
 
 uv run python "$here/export_scenes.py" "$out/scenes" $systems

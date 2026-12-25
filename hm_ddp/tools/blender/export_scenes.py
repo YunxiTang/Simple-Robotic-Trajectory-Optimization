@@ -31,6 +31,7 @@ STROBE = {
     "quadruped": (3, (0.0, 1.0)),
     "quadruped_trot": (4, (0.0, 1.0)),
     "mpc_trot": (5, (0.0, 1.0)),
+    "mobile_manipulator": (5, (0.0, 1.0)),
     "sharpa_cube": (4, None),  # the cube turned by 0, 1/3, 2/3 of the way and at the end
     "g1_mpc": (5, (0.0, 1.0)),
     # retargeted clips: frames chosen by key_frames()
@@ -47,7 +48,7 @@ CLIPS = {"g1_squat": "squat", "g1_reach_down": "reach_down", "g1_twist": "twist"
          "g1_golf": "golf", "g1_scoop": "scoop", "g1_wash": "wash",
          "g1_lambada": "lambada", "g1_charleston": "charleston"}
 SPREAD = {name: 0.75 for name in CLIPS} | {"quadruped": 0.8}  # sideways distance between the poses [m]
-SHIFT = {"sharpa_cube": (0.24, 0, 0)}  # the same for a robot fixed to the world, by moving its geoms [m]
+SHIFT = {"sharpa_cube": (0.15, 0, 0)}  # the same for a robot fixed to the world, by moving its geoms [m]
 
 
 def solve(name):
@@ -56,7 +57,8 @@ def solve(name):
     r = HMDDP(dyn, p, options).solve(xs, us)
     print(f"{name}: {r.status} cost={r.cost:.4f} iterations={len(r.history)}", flush=True)
     closed = systems.replay(model, p.x0, r.us, r.xs, r.K, dyn.space)
-    goal = None if name in ("ur5e", "quadruped") else p.goal  # the twist ends where it stands
+    # no goal pose: the twist ends where it stands, and the arms' goals are tool or cup positions
+    goal = None if name in ("ur5e", "quadruped", "mobile_manipulator") else p.goal
     return model, closed, goal, systems.VIEWS[name]
 
 
