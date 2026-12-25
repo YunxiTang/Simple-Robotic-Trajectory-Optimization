@@ -2,7 +2,7 @@
 
 1. ``search``: at every 40 ms, simulate random joint motions and random steps for 0.4 s, and
    follow the best one. This finds a walk, but with sliding feet and jerky motion.
-2. ``sketch``: read the step times and footholds off that walk.
+2. ``sketch``: read the step times and footholds off that walk. A foot that was dragged gets extra steps.
 3. ``refine``: HM-DDP solves for the whole motion, with friction made stiffer in stages.
 
 Some seeds fail. With several ``--seeds``, the valid walk that slides least is kept.
@@ -21,13 +21,14 @@ from hm_ddp.examples.systems import FEET, FOOTPRINT, LEG_TORQUE, LEGS, anymal, a
 from hm_ddp.examples.video import add_geom, save_video
 from hm_ddp.statespace import StateSpace
 
-DISTANCE, SPEED = 1.0, 0.35  # m, m/s
+DISTANCE, SPEED = 1.0, 0.25  # m, m/s
 RADIUS = 0.027  # height of a foot's centre when it stands
 KP, KD = 100.0, 4.0  # joint controller of the search
 WINDOW, KNOTS, EVERY = 40, 4, 4  # steps simulated, knots of a random motion, steps followed
 ELITE, ROUNDS, SPREAD = 10, 2, 0.35
 # (impratio, steps per phase to try). Stiffer friction from the start takes far longer.
 STAGES = ((10, (2,)), (30, (8, 4, 2)), (45, (8, 4)))
+REACH = 0.1  # m; walks whose footholds are further out of reach are not refined
 COLORS = ((0.9, 0.2, 0.2, 1), (0.2, 0.4, 0.9, 1), (0.95, 0.6, 0.1, 1), (0.2, 0.7, 0.3, 1))
 
 
@@ -114,16 +115,18 @@ class Search:
         """Joint motions for random steps of random legs, with a random drift of the trunk."""
         t = np.arange(1, WINDOW + 1)[None, :, None]
         on = rng.random((n, 1, 4)) < rng.choice([0, 0.25, 0.5, 0.5], size=(n, 1, 1))
+        now = foot_positions(self.model, [x])[0, :, :2]
+        # half of the samples step only with the foot that is furthest behind
+        behind = np.argmin((now - self.feet[:, :2])[:, 0])
+        on[rng.random(n) < 0.5] = np.arange(4) == behind
         begin = rng.uniform(-10, WINDOW * 0.7, (n, 1, 4))
         together = rng.random((n, 1, 1)) < 0.5
         begin = np.where(together, begin[..., :1], begin)
         s = np.clip((t - begin) / rng.uniform(15, 35, (n, 1, 1)), 0, 1)
         land = rng.normal(size=(n, 1, 4, 2)) * [0.2, 0.2 / 3]
-        now = foot_positions(self.model, [x])[0, :, :2]
         ahead = min(x[0] + SPEED * 0.4, self.x0[0] + DISTANCE) - self.x0[0]
         aim = self.feet[:, :2] + [ahead, 0] - now  # where the foot belongs 0.4 s from now
         land = land * 0.4 + np.where(rng.random((n, 1, 1, 1)) < 0.8, 1.0, 0.0) * aim
-        rng.random((n, 1, 1, 1))  # not used; keeps the walk of each seed as published
         move = np.zeros((n, WINDOW, 4, 3))
         move[..., :2] = (on * smooth(s))[..., None] * land
         move[..., 2] = on * np.sin(np.pi * s) ** 2 * rng.uniform(0.03, 0.12, (n, 1, 1))
@@ -137,7 +140,7 @@ class Search:
         load = (load[..., None] * self.sag.reshape(4, 3)).reshape(n, WINDOW, 12)
         return np.einsum("ijk,ntik->ntij", np.array(self.inverse), move).reshape(n, WINDOW, 12) + load
 
-    def run(self, seed, duration=4.5):
+    def run(self, seed, duration=5.5):
         """States of the walk that was found, one per 10 ms. It stops early if the robot falls."""
         rng, n, half = np.random.default_rng(seed), self.samples, self.samples // 2
         x, us, xs = self.x0.copy(), np.tile(self.stand, (WINDOW, 1)), [self.x0]
@@ -173,22 +176,45 @@ def runs(b):
     return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
-def footholds(found, feet, lift=0.07, longest=45):
-    """Foot positions that step like ``found`` but stand still in between, and the step times."""
+def step_times(foot, longest):
+    """When a foot of the search is in a step: a mask over time."""
+    up = foot[:, 2] > RADIUS + 0.01
+    for a, b in runs(~up):  # no stance shorter than 60 ms
+        if b - a < 6 and a > 0 and b < len(foot):
+            up[a:b] = True
+    for a, b in runs(up):  # no swing shorter than 80 ms
+        if b - a < 8:
+            up[a:b] = False
+    moved = np.r_[0, np.abs(np.diff(foot[:, 0]))]
+    for a, b in runs(up):  # of a long swing, keep the part where the foot travels most
+        if b - a > longest:
+            k = a + int(np.argmax(np.convolve(moved[a:b], np.ones(longest), "valid")))
+            up[a:k] = up[k + longest : b] = False
+    return up
+
+
+def footholds(found, feet, lift=0.07, longest=45, drag=0.15, extra=35):
+    """Foot positions that step like ``found`` but stand still in between, and the step times.
+
+    A foot that ``found`` drags further than ``drag`` gets an extra step in the middle, at the
+    time when the fewest other feet are in the air.
+    """
     n, target, swings = len(found), np.empty_like(found), []
+    ups = np.array([step_times(found[:, i], longest) for i in range(4)]).T
     for i in range(4):
-        up = found[:, i, 2] > RADIUS + 0.01
-        for a, b in runs(~up):  # no stance shorter than 60 ms
-            if b - a < 6 and a > 0 and b < n:
-                up[a:b] = True
-        for a, b in runs(up):  # no swing shorter than 80 ms
-            if b - a < 8:
-                up[a:b] = False
-        moved = np.r_[0, np.abs(np.diff(found[:, i, 0]))]
-        for a, b in runs(up):  # of a long swing, keep the part where the foot travels most
-            if b - a > longest:
-                k = a + int(np.argmax(np.convolve(moved[a:b], np.ones(longest), "valid")))
-                up[a:k] = up[k + longest : b] = False
+        for a, b in runs(~ups[:, i]):
+            moved = found[b - 1, i, 0] - found[a, i, 0]
+            pieces = 1 + int(moved // drag) if b - a > 2 * extra else 1
+            for k in range(1, pieces):  # where the foot has covered k equal parts of the way
+                at = a + int(np.argmax(found[a:b, i, 0] >= found[a, i, 0] + moved * k / pieces))
+                begins = np.arange(max(a + 6, at - extra), min(b - extra - 6, at) + 1)
+                if len(begins):
+                    others = np.delete(ups, i, axis=1).sum(1)
+                    busy = [others[t : t + extra].sum() + 0.01 * abs(t + extra // 2 - at) for t in begins]
+                    t = begins[int(np.argmin(busy))]
+                    ups[t : t + extra, i] = True
+    for i in range(4):
+        up = ups[:, i]
         stands = runs(~up)
         places = [np.r_[found[a:b, i, :2].mean(0), feet[i, 2]] for a, b in stands]
         places[0] = feet[i]
@@ -234,6 +260,11 @@ def refine(found, threads=None):
     model = anymal()
     x0, hold, feet = start()
     xs, swings = sketch(model, found, x0, feet)
+    target, _ = footholds(foot_positions(model, found), feet)
+    miss = np.abs(foot_positions(model, xs) - target).max()
+    if miss > REACH:  # a foot was dragged too far instead of stepping
+        print(f"  skipped: the legs miss the footholds by {100 * miss:.0f} cm", flush=True)
+        return model, None, swings
     N, us, best, friction = len(xs) - 1, np.tile(hold, (len(xs) - 1, 1)), None, None
     path, path_jac = bounds([LEG_TORQUE] * 12, 36)
     p = Problem(x0, xs, N, Q=np.diag(np.r_[[20] * 6, [2] * 12, [0.02] * 18]), R=1e-4 * np.eye(12),
@@ -242,7 +273,7 @@ def refine(found, threads=None):
     for impratio, lengths in STAGES:
         model.opt.impratio = impratio
         for length in lengths:  # always from the last valid motion
-            options = Options(phases=N // length, max_outer=6, restarts=0)
+            options = Options(phases=N // length, max_outer=12, restarts=0)
             r = HMDDP(MujocoCPU(model, nthread=threads), p, options).solve(xs, us)
             slide = f" feet slide {100 * sliding(model, r.xs).sum():.0f} cm in total" if valid(r) else ""
             print(f"  impratio {impratio}, {length} steps per phase: {'valid' if valid(r) else 'NOT valid'}, "
@@ -273,7 +304,7 @@ def contact_dots(model, xs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--seeds", type=int, nargs="+", default=[21])
+    ap.add_argument("--seeds", type=int, nargs="+", default=[4])
     ap.add_argument("--samples", type=int, default=1024)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--save", metavar="NPZ")

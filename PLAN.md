@@ -13,15 +13,17 @@ Status: 25 December 2026. The current limitations are listed in
 
 ## 1. Reliable walking without a foot schedule
 
-The version on `main` gives a valid walk for 2 of 5 seeds. There are two causes: the search drags a
-foot until its footholds are out of reach, or the refinement does not meet the constraints.
+5 of the 8 seeds tried give a valid walk, up from 2 of 5. Of the other three, two have footholds out of
+reach, and the refinement of the third diverges.
 
-- [ ] Allow more iterations, and skip walks with footholds out of reach (written, being tested)
-- [ ] Make the search step a foot before it lags out of reach
+- [x] Allow more iterations, and skip walks with footholds out of reach
+- [x] Make the search step with the foot that lags furthest, and turn long drags into steps
+- [ ] Walk the whole metre: the walks now end after 0.7 to 1.0 m
+- [ ] Make the refinement faster (4 to 8 minutes per seed) and more reliable with stiff friction
 - [ ] Add an option to try seeds until one works
 
 Goal: at least 7 of 10 new seeds give a valid walk, with at most 50 cm of sliding over all four feet
-(about 60 cm on `main`).
+(now about 50 cm for 4 of the 5 valid walks).
 
 ## 2. Magic cube in the Sharpa hand
 

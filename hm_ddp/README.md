@@ -224,21 +224,21 @@ perfectly, and the step schedule stays fixed.
 
 ```sh
 uv run python -m hm_ddp.examples.quadruped_walk --video walk.mp4
-uv run python -m hm_ddp.examples.quadruped_walk --seeds 21 23  # keeps the valid walk that slides least
+uv run python -m hm_ddp.examples.quadruped_walk --seeds 4 26 41  # keeps the valid walk that slides least
 ```
 
 Here nobody says which feet step or when. A random search simulates random steps and joint
 motions, 1,024 at a time, and follows the best. The step times and footholds of that walk
-become the reference for HM-DDP, which solves for the whole 4.5 s with friction made stiffer
-in stages. Seed 21 walks 0.93 m (`videos/quadruped_walk_improved.mp4`; the dots mark where each foot
-touched the floor). `videos/quadruped_walk.mp4` is an earlier version, from another seed and without
-the stages.
+become the reference for HM-DDP, which solves for the whole 5.5 s with friction made stiffer
+in stages. If the search dragged a foot by more than 15 cm, a simple rule adds a step for it, at a time
+when few other feet are in the air. Seed 4 walks 0.86 m (`videos/quadruped_walk_improved.mp4`; the dots
+mark where each foot touched the floor). `videos/quadruped_walk.mp4` is from an early prototype.
 
-- The feet still slide, by 12 to 22 cm each, clearly more than in the refined trot.
-- The solver stops at its iteration limit. The motion meets the constraints but is not optimal.
-- Only 2 of the 5 seeds tried (21 and 23, not 4, 12 and 22) gave a valid motion. The search walked
-  0.9 to 1.0 m with all five, but HM-DDP did not get the other three to meet the constraints.
-- It takes about 3 minutes per seed on an 18-core Mac.
+- 5 of the 8 seeds tried gave a valid motion (4, 22, 26, 41 and 42, not 25, 43 and 44), of 0.7 to 1.0 m.
+- The feet still slide: by about 50 cm in total over the four feet, or 95 cm with seed 22, for which the
+  stiffer friction failed.
+- The solver stops before it converges. The motion meets the constraints but is not optimal.
+- It takes 4 to 8 minutes per seed on an 18-core Mac, with five running at once.
 
 ## Humanoid walking: Unitree G1
 
