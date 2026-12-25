@@ -51,7 +51,7 @@ Green is the goal, red arrows are pushes, and the skeleton is the recorded perso
 <table>
   <tr>
     <td align="center"><img src="hm_ddp/docs/gifs/planar_quadrotor.gif" width="260" alt="Planar quadrotor"><br><sub>Planar quadrotor</sub></td>
-    <td align="center"><img src="hm_ddp/docs/gifs/quadrotor3d.gif" width="260" alt="3D quadrotor between pillars"><br><sub>3D quadrotor between pillars</sub></td>
+    <td align="center"><img src="hm_ddp/docs/gifs/quadrotor3d.gif" width="260" alt="3D quadrotor through pillars and balls"><br><sub>3D quadrotor through pillars and balls</sub></td>
   </tr>
 </table>
 

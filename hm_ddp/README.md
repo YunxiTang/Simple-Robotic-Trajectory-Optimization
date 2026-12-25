@@ -70,13 +70,13 @@ trajectory to 1e-5. Run them with `uv run python -m hm_ddp.examples.systems NAME
 <table>
   <tr>
     <td align="center"><img src="docs/gifs/planar_quadrotor.gif" width="260" alt="Planar quadrotor"><br><sub>Planar quadrotor</sub></td>
-    <td align="center"><img src="docs/gifs/quadrotor3d.gif" width="260" alt="3D quadrotor between pillars"><br><sub>3D quadrotor between pillars</sub></td>
+    <td align="center"><img src="docs/gifs/quadrotor3d.gif" width="260" alt="3D quadrotor through pillars and balls"><br><sub>3D quadrotor through pillars and balls</sub></td>
   </tr>
 </table>
 
 | System | States, inputs, steps | Task | Cost | Iterations |
 | --- | --- | --- | --- | --- |
-| `quadrotor3d` | 12, 4, 300 | fly between pillars and turn 180 degrees | 2.0167 | 186 |
+| `quadrotor3d` | 12, 4, 300 | fly through pillars and floating balls, turn 180 degrees | 2.1054 | 208 |
 
 The planar quadrotor is a separate example: `uv run python -m hm_ddp.examples.planar_quadrotor`.
 
@@ -411,8 +411,8 @@ robot fell even without a push.
 - `Result.status == "infeasible"` means the solver got stuck at an infeasible point
   from that guess, not that no solution exists. Try a guess with another route.
 - The first run takes about 2 s longer while Numba compiles; the result is cached.
-- Solutions are local. In the quadrotor example, 1 or 2 phases (or a different
-  `tau0`) can lead to a costlier route over the obstacles.
+- Solutions are local. In the quadrotor example, 60 phases instead of 30 get stuck at an
+  infeasible point.
 - Models with actuator states are rejected.
 - The Warp backend has only been run on Warp's CPU device. The CUDA path (which
   records the step as a graph) is untested.

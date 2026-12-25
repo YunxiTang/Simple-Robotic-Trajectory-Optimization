@@ -102,6 +102,7 @@ def cart_double_pendulum():
 
 
 UR5E = Path(__file__).parent / "assets" / "universal_robots_ur5e" / "ur5e.xml"
+X2 = Path(__file__).parent / "assets" / "skydio_x2" / "assets"  # only the look of the quadrotor
 UR5E_TORQUE = np.array([150, 150, 150, 28, 28, 28.0])  # the actuator force limits in the model
 UR5E_SPEED = np.pi  # rad/s, the data sheet's limit for all joints
 UR5E_POSE = np.deg2rad([-145, -70, 90, -110, -90, 0])  # the tool points down
@@ -172,36 +173,51 @@ def ur5e():
     return m, p, np.tile(x0, (N + 1, 1)), np.tile(hold, (N, 1)), Options(phases=20)
 
 
-PILLARS = np.array([[1.3, 0.1, 0.45], [2.7, -0.15, 0.45]])  # x, y, radius (with margin)
+# Obstacles of the 3D quadrotor, with a margin of 0.2 m (drawn without it)
+# A gate of two pillars with a ball between them, a pillar in the middle, and another gate. The
+# straight line misses the centres a little: through a centre, the gradient would not push it away.
+PILLARS = np.array([[1.0, 0.7, 0.45], [1.0, -0.6, 0.45], [1.8, 0.12, 0.45], [1.8, 1.4, 0.45],
+                    [1.8, -1.2, 0.45], [2.6, 0.6, 0.45], [2.6, -0.7, 0.45]])  # x, y, radius
+BALLS = np.array([[1.0, 0.05, 0.85, 0.5], [2.6, -0.05, 1.15, 0.5]])  # x, y, z, radius
 
 
 def quadrotor3d():
-    """Fly between pillars and turn around by 180 degrees, starting tilted."""
+    """Fly through a cluster of pillars and floating balls and turn around by 180 degrees,
+    starting tilted."""
     rotors = "".join(f'<site name="r{i}" pos="{x} {y} 0"/>' for i, (x, y) in
                      enumerate([(.17, .17), (-.17, .17), (-.17, -.17), (.17, -.17)]))
-    pillars = "".join(f'<geom type="cylinder" size="{r - .2} 1" pos="{x} {y} 1" rgba=".6 .6 .6 1"/>'
-                      for x, y, r in PILLARS)
+    obstacles = "".join(f'<geom type="cylinder" size="{r - .2} .8" pos="{x} {y} .8" rgba=".6 .6 .6 1"/>'
+                        for x, y, r in PILLARS)
+    obstacles += "".join(f'<geom type="sphere" size="{r - .2}" pos="{x} {y} {z}" rgba=".6 .6 .6 1"/>'
+                         for x, y, z, r in BALLS)
+    # Looks like a Skydio X2 at half size, so that it clears the obstacles (massless mesh, rotors
+    # near z = 0); mass, inertia and rotors are its own
     m = load(f"""
-    <mujoco><option timestep="0.01" integrator="RK4"><flag contact="disable"/></option>
+    <mujoco><compiler meshdir="{X2}" texturedir="{X2}"/>
+    <option timestep="0.01" integrator="RK4"><flag contact="disable"/></option>
+    <asset><texture type="2d" file="X2_lowpoly_texture_SpinningProps_1024.png"/>
+      <material name="x2" texture="X2_lowpoly_texture_SpinningProps_1024"/>
+      <mesh file="X2_lowpoly.obj" scale=".005 .005 .005"/></asset>
     <worldbody><light pos="2 -3 5"/><camera name="side" pos="2 -3.5 4.5" xyaxes="1 0 0 0 .75 .65"/>
-      <geom type="plane" size="4 3 .1" pos="2 0 0" rgba=".6 .6 .6 1"/>{pillars}
+      <geom type="plane" size="8 8 .1" pos="2 0 0" rgba=".6 .6 .6 1"/>{obstacles}
       <body><freejoint/><inertial pos="0 0 0" mass="1" diaginertia=".01 .01 .02"/>
-        <geom type="box" size=".17 .02 .01" euler="0 0 45" rgba=".2 .5 .8 1"/>
-        <geom type="box" size=".17 .02 .01" euler="0 0 -45" rgba=".9 .5 .2 1"/>{rotors}</body>
+        <geom type="mesh" mesh="X2_lowpoly" material="x2" quat="0 0 1 1" pos="0 0 -.0325" mass="0"
+              contype="0" conaffinity="0" group="2"/>{rotors}</body>
     </worldbody><actuator>{''.join(f'<motor site="r{i}" gear="0 0 1 0 0 {(-1) ** i * .05}"/>'
                                    for i in range(4))}</actuator></mujoco>""")
-
-    def pillar(x):
-        return PILLARS[:, 2] ** 2 - ((x[..., None, :2] - PILLARS[:, :2]) ** 2).sum(-1)
+    n = len(PILLARS) + len(BALLS)
 
     def rest(x, u):
-        return np.concatenate([pillar(x), 0.2 - x[..., 2:3], u - 6.0, 0.2 - u], axis=-1)
+        pillar = PILLARS[:, 2] ** 2 - ((x[..., None, :2] - PILLARS[:, :2]) ** 2).sum(-1)
+        ball = BALLS[:, 3] ** 2 - ((x[..., None, :3] - BALLS[:, :3]) ** 2).sum(-1)
+        return np.concatenate([pillar, ball, 0.2 - x[..., 2:3], u - 6.0, 0.2 - u], axis=-1)
 
     def rest_jac(x, u):
-        cx, cu = np.zeros((*x.shape[:-1], 11, 12)), np.zeros((*x.shape[:-1], 11, 4))
-        cx[..., :2, :2] = -2 * (x[..., None, :2] - PILLARS[:, :2])
-        cx[..., 2, 2] = -1
-        cu[..., 3:7, :], cu[..., 7:11, :] = np.eye(4), -np.eye(4)
+        cx, cu = np.zeros((*x.shape[:-1], n + 9, 12)), np.zeros((*x.shape[:-1], n + 9, 4))
+        cx[..., :len(PILLARS), :2] = -2 * (x[..., None, :2] - PILLARS[:, :2])
+        cx[..., len(PILLARS):n, :3] = -2 * (x[..., None, :3] - BALLS[:, :3])
+        cx[..., n, 2] = -1
+        cu[..., n + 1:n + 5, :], cu[..., n + 5:n + 9, :] = np.eye(4), -np.eye(4)
         return cx, cu
 
     N = 300
@@ -489,7 +505,7 @@ VIEWS = {
     "acrobot": ((0, 0, 0), 5.5, 90, 0),
     "cart_double_pendulum": ((0, 0, 0), 3.2, 90, -8),
     "ur5e": ((0.25, -0.02, 0.36), 1.75, 145, -22),
-    "quadrotor3d": ((2, 0, 1), 5, 90, -89),
+    "quadrotor3d": ((2, 0.1, 0.9), 5.0, 90, -60),
     "quadruped": ((0, 0, 0.32), 2.6, 125, -15),
     "quadruped_trot": ((0.6, 0, 0.3), 3.6, 110, -12),
     "mobile_manipulator": ((1.95, 0.45, 0.6), 4.9, 75, -28),
